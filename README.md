@@ -27,19 +27,22 @@ Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander
 
 ### Nowe wydanie
 
-1. Opisz zmiany w `release-notes/vX.Y.Z.md`.
-2. Wypchnij tag na `main`:
+1. Opisz zmiany w `release-notes/vX.Y.Z.md` i zmerguj je do `main`. Bez tego pliku GitHub sam wygeneruje listę zmian.
+2. Uruchom wydanie na jeden z dwóch sposobów:
+   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.2.0`) i kliknij **Run workflow**. Tag `v0.2.0` powstanie sam.
+   - **Gitem:** wypchnij tag na `main`:
 
 ```bash
-git tag v0.2.0
+git tag v0.2.0 origin/main
 ```
 
 ```bash
 git push origin v0.2.0
 ```
 
-Workflow `release` buduje exe na Windowsie z wersją z tagu i uruchamia wszystkie testy.
+Workflow `release` buduje exe na Windowsie z podaną wersją i uruchamia wszystkie testy.
 Potem publikuje wydanie z plikami `.exe`, `.zip` i `SHA256SUMS.txt`.
+Gotowe wydania są w zakładce **Releases**.
 
 ## Klawisze
 
@@ -98,6 +101,7 @@ Poza Windowsem pomijane są `/proc`, `/sys` i `/dev`, chyba że szukanie zaczyna
 | **Configuration...** | automatyczny zapis przy wyjściu, zapamiętywanie katalogów paneli |
 | **Confirmation...** | czy pytać przed usunięciem, nadpisaniem pliku i wyjściem |
 | **Editor...** | program dla `F4` (pełna ścieżka do programu; puste = `%EDITOR%` albo Notatnik) |
+| **Skin...** | kolory całego programu (patrz [Skórki](#skórki)) |
 | **Save setup** | zapisuje od razu ustawienia i stan obu paneli |
 
 Zmiany opcji zapisują się od razu. Stan paneli (katalog, sortowanie, ukryte pliki) zapisuje się przy wyjściu,
@@ -107,6 +111,57 @@ katalogów, chyba że katalogi podano w wierszu poleceń albo już nie istnieją
 Plik ustawień: `%APPDATA%\DayCommander\settings.json` (Linux/macOS: `~/.config/DayCommander/settings.json`).
 To zwykły JSON, można go edytować ręcznie. Jeśli jest uszkodzony, program startuje z ustawieniami domyślnymi,
 pokazuje ostrzeżenie i zostawia kopię jako `settings.json.bak`.
+
+## Skórki
+
+**Options → Skin...** otwiera listę skórek. Przesuwanie się po liście od razu zmienia kolory całego ekranu:
+paneli, menu, okien dialogowych i podglądu. **OK** zostawia wybraną skórkę i zapisuje ją w ustawieniach,
+a **Cancel** albo `Esc` przywraca poprzednią.
+
+Wbudowane skórki:
+
+| Skórka | Wygląd |
+|---|---|
+| **Classic (blue)** | klasyczny niebieski wygląd mc (domyślna) |
+| **Retro (cyan on blue)** | turkusowy tekst na niebieskim, jak w starych commanderach z DOS-a |
+| **Dark** | szary tekst na czarnym tle |
+| **Light** | czarny tekst na białym tle, kursor niebieski |
+| **High contrast** | biel i żółć na czerni, dla słabiej widzących i jasnych pomieszczeń |
+| **Green phosphor** | zielony monitor |
+| **Amber phosphor** | bursztynowy monitor |
+| **Nord (24-bit colour)** | chłodne, stonowane kolory; wymaga terminala z pełnym kolorem (np. Windows Terminal) |
+
+### Własne skórki
+
+Własną skórkę zapisz jako plik JSON w katalogu `skins` obok pliku ustawień, na przykład
+`%APPDATA%\DayCommander\skins\moja.json`. Pojawi się na liście pod nazwą z pola `name`.
+
+```json
+{
+  "name": "Moja skórka",
+  "base": "dark",
+  "colors": {
+    "panel": "bright green on black",
+    "cursor": "black on #FFD700",
+    "directory": "white on black"
+  }
+}
+```
+
+- `base` to skórka wbudowana, z której pochodzą kolory niewymienione w pliku: `classic`, `retro`, `dark`,
+  `light`, `contrast`, `green`, `amber` albo `nord`. Domyślnie jest to `classic`.
+- Kolory zapisuje się jako `"tekst on tło"`. Kolor to nazwa (`black`, `blue`, `green`, `cyan`, `red`,
+  `magenta`, `yellow`, `gray`, `dark gray`, `bright blue`, `bright green`, `bright cyan`, `bright red`,
+  `bright magenta`, `bright yellow`, `white`) albo `#RRGGBB`.
+- Elementy, które można ustawić:
+  - panele: `panel`, `panelFrame`, `panelHeader`, `directory`, `executable`, `hidden`, `selected`,
+    `cursor`, `cursorSelected`, `activePath`, `error`;
+  - dolne wiersze: `keyNumber`, `keyLabel`, `commandLine`;
+  - podgląd: `viewer`, `viewerStatus`;
+  - okna i menu: `dialog`, `dialogFocus`, `dialogHotKey`, `dialogInput`, `menu`, `menuFocus`,
+    `menuHotKey`, `errorDialog`, `errorDialogFocus`.
+- Plik z błędem jest pomijany, a okno *Skin...* pokazuje, co jest w nim nie tak. Plik o nazwie skórki
+  wbudowanej (np. `dark.json`) zastępuje ją.
 
 ## Kopiowanie, przenoszenie i usuwanie
 

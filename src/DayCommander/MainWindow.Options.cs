@@ -1,4 +1,4 @@
-using DayCommander.Core;
+﻿using DayCommander.Core;
 using Terminal.Gui.Views;
 
 namespace DayCommander;
@@ -11,6 +11,7 @@ internal sealed partial class MainWindow
         Item("_Configuration...", null, ShowConfiguration),
         Item("C_onfirmation...", null, ShowConfirmation),
         Item("_Editor...", null, ChooseEditor),
+        Item("S_kin...", null, ChooseSkin),
         new Terminal.Gui.Views.Line(),
         Item("_Save setup", null, () => SaveSetup(showConfirmation: true)),
     ]);
@@ -67,6 +68,17 @@ internal sealed partial class MainWindow
         }
 
         _settings.Editor = string.IsNullOrWhiteSpace(editor) ? null : editor.Trim();
+        SaveSettingsOnly();
+    }
+
+    private void ChooseSkin()
+    {
+        if (SkinDialog.Choose(App!, _store.SkinsDirectory, Theme.Current) is not { } skin)
+        {
+            return;
+        }
+
+        _settings.Skin = skin.Id;
         SaveSettingsOnly();
     }
 
