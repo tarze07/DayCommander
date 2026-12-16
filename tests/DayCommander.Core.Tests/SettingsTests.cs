@@ -1,4 +1,4 @@
-namespace DayCommander.Core.Tests;
+﻿namespace DayCommander.Core.Tests;
 
 public class SettingsTests
 {
@@ -28,6 +28,7 @@ public class SettingsTests
             ConfirmOverwrite = false,
             ConfirmQuit = false,
             Editor = @"C:\Program Files\Notepad++\notepad++.exe",
+            Skin = "dark",
             Left = { Path = "/left", SortMode = SortMode.Size, SortDescending = true, ShowHidden = false },
             Right = { Path = "/right", SortMode = SortMode.Extension },
         };
@@ -41,6 +42,7 @@ public class SettingsTests
         Assert.False(loaded.ConfirmOverwrite);
         Assert.False(loaded.ConfirmQuit);
         Assert.Equal(s.Editor, loaded.Editor);
+        Assert.Equal("dark", loaded.Skin);
         Assert.Equal("/left", loaded.Left.Path);
         Assert.Equal(SortMode.Size, loaded.Left.SortMode);
         Assert.True(loaded.Left.SortDescending);

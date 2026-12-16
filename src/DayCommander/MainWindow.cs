@@ -23,6 +23,7 @@ internal sealed partial class MainWindow : Runnable
     {
         _store = store;
         _settings = settings;
+        Theme.Apply(Skins.Find(settings.Skin, store.SkinsDirectory));
 
         Width = Dim.Fill();
         Height = Dim.Fill();
@@ -491,7 +492,7 @@ internal sealed partial class MainWindow : Runnable
         sb.AppendLine();
         sb.AppendLine("Menu Left/Right: sort order, filter, hidden files, drive, rescan");
         sb.AppendLine("Menu Command:    find file, swap panels, compare directories, directory sizes");
-        sb.AppendLine("Menu Options:    configuration, confirmations, editor, save setup");
+        sb.AppendLine("Menu Options:    configuration, confirmations, editor, skin, save setup");
         sb.AppendLine($"Settings file:   {_store.FilePath}");
         sb.AppendLine();
         sb.AppendLine("Typing goes to the command line; 'cd <dir>' changes the panel directory.");

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace DayCommander.Core;
@@ -51,6 +51,10 @@ public sealed class AppSettings
     /// <summary>Program for F4; empty means %EDITOR% or Notepad.</summary>
     public string? Editor { get; set; }
 
+    // Options > Skin
+    /// <summary>Skin id: a built-in one ("classic", "dark", ...) or a file name from the skins directory.</summary>
+    public string Skin { get; set; } = "classic";
+
     public PanelSettings Left { get; set; } = new();
 
     public PanelSettings Right { get; set; } = new();
@@ -73,6 +77,9 @@ public sealed class SettingsStore
     }
 
     public string FilePath { get; }
+
+    /// <summary>Directory for the user's own skins (*.json), next to the settings file.</summary>
+    public string SkinsDirectory => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(FilePath) ?? ".", "skins");
 
     /// <summary>%APPDATA%\DayCommander\settings.json on Windows, ~/.config/DayCommander/settings.json elsewhere.</summary>
     public static SettingsStore Default()

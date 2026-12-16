@@ -101,6 +101,7 @@ Poza Windowsem pomijane są `/proc`, `/sys` i `/dev`, chyba że szukanie zaczyna
 | **Configuration...** | automatyczny zapis przy wyjściu, zapamiętywanie katalogów paneli |
 | **Confirmation...** | czy pytać przed usunięciem, nadpisaniem pliku i wyjściem |
 | **Editor...** | program dla `F4` (pełna ścieżka do programu; puste = `%EDITOR%` albo Notatnik) |
+| **Skin...** | kolory całego programu (patrz [Skórki](#skórki)) |
 | **Save setup** | zapisuje od razu ustawienia i stan obu paneli |
 
 Zmiany opcji zapisują się od razu. Stan paneli (katalog, sortowanie, ukryte pliki) zapisuje się przy wyjściu,
@@ -110,6 +111,57 @@ katalogów, chyba że katalogi podano w wierszu poleceń albo już nie istnieją
 Plik ustawień: `%APPDATA%\DayCommander\settings.json` (Linux/macOS: `~/.config/DayCommander/settings.json`).
 To zwykły JSON, można go edytować ręcznie. Jeśli jest uszkodzony, program startuje z ustawieniami domyślnymi,
 pokazuje ostrzeżenie i zostawia kopię jako `settings.json.bak`.
+
+## Skórki
+
+**Options → Skin...** otwiera listę skórek. Przesuwanie się po liście od razu zmienia kolory całego ekranu:
+paneli, menu, okien dialogowych i podglądu. **OK** zostawia wybraną skórkę i zapisuje ją w ustawieniach,
+a **Cancel** albo `Esc` przywraca poprzednią.
+
+Wbudowane skórki:
+
+| Skórka | Wygląd |
+|---|---|
+| **Classic (blue)** | klasyczny niebieski wygląd mc (domyślna) |
+| **Retro (cyan on blue)** | turkusowy tekst na niebieskim, jak w starych commanderach z DOS-a |
+| **Dark** | szary tekst na czarnym tle |
+| **Light** | czarny tekst na białym tle, kursor niebieski |
+| **High contrast** | biel i żółć na czerni, dla słabiej widzących i jasnych pomieszczeń |
+| **Green phosphor** | zielony monitor |
+| **Amber phosphor** | bursztynowy monitor |
+| **Nord (24-bit colour)** | chłodne, stonowane kolory; wymaga terminala z pełnym kolorem (np. Windows Terminal) |
+
+### Własne skórki
+
+Własną skórkę zapisz jako plik JSON w katalogu `skins` obok pliku ustawień, na przykład
+`%APPDATA%\DayCommander\skins\moja.json`. Pojawi się na liście pod nazwą z pola `name`.
+
+```json
+{
+  "name": "Moja skórka",
+  "base": "dark",
+  "colors": {
+    "panel": "bright green on black",
+    "cursor": "black on #FFD700",
+    "directory": "white on black"
+  }
+}
+```
+
+- `base` to skórka wbudowana, z której pochodzą kolory niewymienione w pliku: `classic`, `retro`, `dark`,
+  `light`, `contrast`, `green`, `amber` albo `nord`. Domyślnie jest to `classic`.
+- Kolory zapisuje się jako `"tekst on tło"`. Kolor to nazwa (`black`, `blue`, `green`, `cyan`, `red`,
+  `magenta`, `yellow`, `gray`, `dark gray`, `bright blue`, `bright green`, `bright cyan`, `bright red`,
+  `bright magenta`, `bright yellow`, `white`) albo `#RRGGBB`.
+- Elementy, które można ustawić:
+  - panele: `panel`, `panelFrame`, `panelHeader`, `directory`, `executable`, `hidden`, `selected`,
+    `cursor`, `cursorSelected`, `activePath`, `error`;
+  - dolne wiersze: `keyNumber`, `keyLabel`, `commandLine`;
+  - podgląd: `viewer`, `viewerStatus`;
+  - okna i menu: `dialog`, `dialogFocus`, `dialogHotKey`, `dialogInput`, `menu`, `menuFocus`,
+    `menuHotKey`, `errorDialog`, `errorDialogFocus`.
+- Plik z błędem jest pomijany, a okno *Skin...* pokazuje, co jest w nim nie tak. Plik o nazwie skórki
+  wbudowanej (np. `dark.json`) zastępuje ją.
 
 ## Kopiowanie, przenoszenie i usuwanie
 
