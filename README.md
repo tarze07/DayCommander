@@ -117,12 +117,23 @@ Przy przenoszeniu katalogu pominięte pliki zostają w źródle, a usuwane są t
 ```
 src/DayCommander.Core/   logika bez UI: stan panelu, sortowanie, zaznaczanie, operacje na plikach
 src/DayCommander/        interfejs Terminal.Gui: panele, pasek klawiszy, wiersz poleceń, podgląd, okna dialogowe
-tests/                   testy jednostkowe (xUnit) dla DayCommander.Core
+tests/DayCommander.Core.Tests/  testy jednostkowe (xUnit) dla DayCommander.Core
+tests/DayCommander.UiTests/     testy interfejsu: prawdziwe okno w wirtualnym terminalu
 ```
 
 ```bash
 dotnet test
 ```
+
+Testy interfejsu uruchamiają `MainWindow` w wirtualnym terminalu ANSI z Terminal.Gui
+(ekran 120×40). Wysyłają klawisze tak, jakby wpisywał je użytkownik (F5, Enter, Esc, Alt+F7…),
+a potem sprawdzają tekst na ekranie i pliki na dysku. GitHub Actions uruchamia je na
+`windows-latest` i `ubuntu-latest`. `WindowsTests` działają tylko na Windowsie: dyski,
+`cmd.exe`, ścieżki z `\` i plik tylko do odczytu.
+
+Te testy nie sprawdzają prawdziwej konsoli Windows. Kolorów, obsługi klawiszy w Windows
+Terminal / conhost i uruchamiania Notatnika (F4) trzeba więc sprawdzić ręcznie na pliku
+`DayCommander.exe` z artefaktu `DayCommander-win-x64`.
 
 ## Ograniczenia obecnej wersji
 

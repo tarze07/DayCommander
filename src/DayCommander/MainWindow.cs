@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Text;
 using DayCommander.Core;
 using Terminal.Gui.App;
@@ -47,6 +47,11 @@ internal sealed partial class MainWindow : Runnable
     }
 
     private FilePanelView _activePanel = null!;
+
+    // For the UI tests.
+    internal PanelState LeftState => _left.State;
+    internal PanelState RightState => _right.State;
+    internal PanelState ActiveState => Active.State;
 
     /// <summary>A problem to show once the window is up, e.g. an unreadable settings file.</summary>
     public string? StartupWarning { get; init; }
