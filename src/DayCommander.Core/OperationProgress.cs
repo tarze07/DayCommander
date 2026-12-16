@@ -104,6 +104,23 @@ public sealed class OperationProgress
         }
     }
 
+    /// <summary>Stops the clock, e.g. while a question is shown to the user.</summary>
+    public void Pause()
+    {
+        lock (_lock)
+        {
+            _stopwatch.Stop();
+        }
+    }
+
+    public void Resume()
+    {
+        lock (_lock)
+        {
+            _stopwatch.Start();
+        }
+    }
+
     public ProgressSnapshot Snapshot()
     {
         lock (_lock)

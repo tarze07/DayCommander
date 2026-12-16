@@ -320,7 +320,6 @@ internal sealed partial class MainWindow : Runnable
         destination = Path.GetFullPath(Path.Combine(Active.State.CurrentPath, destination.Trim()));
 
         List<TransferItem> items;
-        bool overwrite;
 
         if (targets.Count == 1 && !Directory.Exists(destination))
         {
@@ -333,7 +332,8 @@ internal sealed partial class MainWindow : Runnable
                 return;
             }
 
-            if (move && string.Equals(Path.GetDirectoryName(source.FullPath), parent, StringComparison.OrdinalIgnoreCase))
+            bool sameDirectory = string.Equals(Path.GetDirectoryName(source.FullPath), parent, StringComparison.OrdinalIgnoreCase);
+            if (move && sameDirectory && !File.Exists(destination))
             {
                 // Plain rename: instant, no progress needed.
                 FileOperations.Rename(source, Path.GetFileName(destination));
@@ -342,36 +342,27 @@ internal sealed partial class MainWindow : Runnable
                 return;
             }
 
-            overwrite = File.Exists(destination) && Dialogs.Confirm(App!, "Overwrite", $"{Path.GetFileName(destination)} exists. Overwrite?");
-            if (File.Exists(destination) && !overwrite)
-            {
-                return;
-            }
-
             items = [new TransferItem(source, destination)];
         }
         else
         {
-            overwrite = AskOverwrite(targets, destination);
             items = targets.Select(t => new TransferItem(t, Path.Combine(destination, t.Name))).ToList();
         }
 
+        // Existing files are asked about one by one, from the worker thread, while the copy waits.
+        IApplication app = App!;
+        ConflictResolver conflicts = ConflictResolver.Ask(c => ConflictDialog.AskFromWorker(app, c));
+
         OperationResult result = ProgressDialog.Run(
-            App!,
+            app,
             move ? "Move" : "Copy",
             showBytes: true,
-            (progress, ct) => FileOperations.Transfer(items, move, overwrite, progress, ct));
+            (progress, ct) => FileOperations.Transfer(items, move, conflicts, progress, ct));
 
         Active.State.ClearSelection();
         Active.Reload();
         Passive.Reload();
         Dialogs.ShowResult(App!, verb, result);
-    }
-
-    private bool AskOverwrite(IReadOnlyList<FileEntry> targets, string destination)
-    {
-        int conflicts = targets.Count(t => File.Exists(Path.Combine(destination, t.Name)) || Directory.Exists(Path.Combine(destination, t.Name)));
-        return conflicts > 0 && Dialogs.Confirm(App!, "Overwrite", $"{conflicts} item(s) already exist in the target. Overwrite them?");
     }
 
     private void MakeDirectory()

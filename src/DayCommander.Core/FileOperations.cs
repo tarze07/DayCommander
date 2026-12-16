@@ -15,6 +15,9 @@ public sealed class OperationResult
     public int FilesProcessed { get; set; }
 
     public int FilesTotal { get; set; }
+
+    /// <summary>Files left alone because the user chose not to overwrite them.</summary>
+    public int Skipped { get; set; }
 }
 
 /// <summary>One item to copy or move and the full path it should end up at.</summary>
@@ -31,31 +34,34 @@ public static class FileOperations
     public static OperationResult Copy(
         IEnumerable<FileEntry> sources,
         string destinationDirectory,
-        bool overwrite = false,
+        ConflictResolver? conflicts = null,
         OperationProgress? progress = null,
         CancellationToken cancellationToken = default)
-        => Transfer(IntoDirectory(sources, destinationDirectory), move: false, overwrite, progress, cancellationToken);
+        => Transfer(IntoDirectory(sources, destinationDirectory), move: false, conflicts, progress, cancellationToken);
 
     public static OperationResult Move(
         IEnumerable<FileEntry> sources,
         string destinationDirectory,
-        bool overwrite = false,
+        ConflictResolver? conflicts = null,
         OperationProgress? progress = null,
         CancellationToken cancellationToken = default)
-        => Transfer(IntoDirectory(sources, destinationDirectory), move: true, overwrite, progress, cancellationToken);
+        => Transfer(IntoDirectory(sources, destinationDirectory), move: true, conflicts, progress, cancellationToken);
 
     /// <summary>
     /// Copies or moves each item to its own target path (used for "copy as new name").
+    /// Existing target files are handled by <paramref name="conflicts"/>; without one they are
+    /// reported as errors and left untouched. Directories are merged into existing ones.
     /// </summary>
     public static OperationResult Transfer(
         IReadOnlyList<TransferItem> items,
         bool move,
-        bool overwrite = false,
+        ConflictResolver? conflicts = null,
         OperationProgress? progress = null,
         CancellationToken cancellationToken = default)
     {
         var result = new OperationResult();
         progress ??= new OperationProgress();
+        var ctx = new TransferContext(move, conflicts ?? ConflictResolver.Fail(), progress, result, cancellationToken);
 
         (int files, long bytes) = Measure(items.Select(i => i.Source));
         progress.SetTotals(files, bytes);
@@ -81,16 +87,17 @@ public static class FileOperations
                     }
 
                     int errorsBefore = result.Errors.Count;
+                    int skippedBefore = result.Skipped;
                     if (src.IsDirectory)
                     {
-                        TransferDirectory(src, target, move, overwrite, progress, result, cancellationToken);
+                        TransferDirectory(src, target, ctx);
                     }
                     else
                     {
-                        TransferFile(src.FullPath, target, src.Size, move, overwrite, progress, cancellationToken);
+                        TransferFile(src.FullPath, target, src.Size, ctx);
                     }
 
-                    if (result.Errors.Count == errorsBefore)
+                    if (result.Errors.Count == errorsBefore && result.Skipped == skippedBefore)
                     {
                         result.Succeeded++;
                     }
@@ -233,30 +240,29 @@ public static class FileOperations
         return sources.Where(s => !s.IsParentLink).Select(s => new TransferItem(s, Path.Combine(root, s.Name))).ToList();
     }
 
-    private static void TransferDirectory(
-        FileEntry src,
-        string target,
-        bool move,
-        bool overwrite,
-        OperationProgress progress,
-        OperationResult result,
-        CancellationToken ct)
+    /// <summary>Everything one copy/move operation carries through the recursion.</summary>
+    private sealed record TransferContext(
+        bool Move,
+        ConflictResolver Conflicts,
+        OperationProgress Progress,
+        OperationResult Result,
+        CancellationToken Token);
+
+    private static void TransferDirectory(FileEntry src, string target, TransferContext ctx)
     {
+        if (File.Exists(target))
+        {
+            throw new IOException($"Cannot replace the file '{target}' with a directory.");
+        }
+
         // Fast path: rename within one volume, nothing to copy.
-        if (move && !Directory.Exists(target) && SameVolume(src.FullPath, target) && TryMoveDirectory(src, target, progress))
+        if (ctx.Move && !Directory.Exists(target) && SameVolume(src.FullPath, target) && TryMoveDirectory(src, target, ctx.Progress))
         {
             return;
         }
 
-        int errorsBefore = result.Errors.Count;
-        CopyTree(src.FullPath, target, move, overwrite, progress, result, ct);
-
-        // A cross-volume move deletes the source only if every file arrived.
-        if (move && result.Errors.Count == errorsBefore)
-        {
-            ClearReadOnly(src.FullPath);
-            Directory.Delete(src.FullPath, recursive: true);
-        }
+        // Otherwise copy (or move file by file) into the target, merging with what is already there.
+        TransferTree(src.FullPath, target, ctx);
     }
 
     /// <summary>
@@ -287,62 +293,95 @@ public static class FileOperations
         return true;
     }
 
-    private static void CopyTree(
-        string source,
-        string target,
-        bool move,
-        bool overwrite,
-        OperationProgress progress,
-        OperationResult result,
-        CancellationToken ct)
+    /// <summary>
+    /// Copies or moves a tree file by file. When moving, each file is removed from the source as
+    /// soon as it has arrived, so skipped or failed files simply stay where they were; source
+    /// directories are removed only once they are empty.
+    /// </summary>
+    private static void TransferTree(string source, string target, TransferContext ctx)
     {
         Directory.CreateDirectory(target);
 
         foreach (string file in Directory.EnumerateFiles(source))
         {
-            ct.ThrowIfCancellationRequested();
+            ctx.Token.ThrowIfCancellationRequested();
             long size = new FileInfo(file).Length;
             string dest = Path.Combine(target, Path.GetFileName(file));
 
             try
             {
-                // Within a tree that is being moved, files are copied; the tree is deleted at the end.
-                TransferFile(file, dest, size, move: false, overwrite, progress, ct);
+                TransferFile(file, dest, size, ctx);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                result.Errors.Add($"{file}: {ex.Message}");
-                progress.SkipFile(size);
+                ctx.Result.Errors.Add($"{file}: {ex.Message}");
+                ctx.Progress.SkipFile(size);
             }
         }
 
         foreach (string dir in Directory.EnumerateDirectories(source))
         {
-            CopyTree(dir, Path.Combine(target, Path.GetFileName(dir)), move, overwrite, progress, result, ct);
+            TransferTree(dir, Path.Combine(target, Path.GetFileName(dir)), ctx);
+        }
+
+        if (ctx.Move && !Directory.EnumerateFileSystemEntries(source).Any())
+        {
+            Directory.Delete(source);
         }
     }
 
-    private static void TransferFile(
-        string source,
-        string target,
-        long size,
-        bool move,
-        bool overwrite,
-        OperationProgress progress,
-        CancellationToken ct)
+    /// <summary>Copies or moves one file. Skipping it because of a conflict is not an error.</summary>
+    private static void TransferFile(string source, string target, long size, TransferContext ctx)
     {
+        OperationProgress progress = ctx.Progress;
         progress.StartFile(Path.GetFileName(source), size);
 
-        if (move && SameVolume(source, target))
+        if (Directory.Exists(target))
         {
+            throw new IOException($"Cannot replace the directory '{target}' with a file.");
+        }
+
+        bool overwrite = false;
+        if (File.Exists(target))
+        {
+            var sourceInfo = new FileInfo(source);
+            var targetInfo = new FileInfo(target);
+            var conflict = new FileConflict(source, target, sourceInfo.Length, sourceInfo.LastWriteTime, targetInfo.Length, targetInfo.LastWriteTime, ctx.Move);
+
+            // The clock stops while the user thinks, so speed and time left stay honest.
+            progress.Pause();
+            try
+            {
+                overwrite = ctx.Conflicts.ShouldOverwrite(conflict);
+            }
+            finally
+            {
+                progress.Resume();
+            }
+
+            if (!overwrite)
+            {
+                ctx.Result.Skipped++;
+                progress.SkipFile(size);
+                return;
+            }
+        }
+
+        if (ctx.Move && SameVolume(source, target))
+        {
+            if (overwrite)
+            {
+                File.SetAttributes(target, FileAttributes.Normal); // a read-only target cannot be replaced
+            }
+
             File.Move(source, target, overwrite);
             progress.CompleteFile();
             return;
         }
 
-        CopyFileWithProgress(source, target, overwrite, progress, ct);
+        CopyFileWithProgress(source, target, progress, ctx.Token);
 
-        if (move)
+        if (ctx.Move)
         {
             File.SetAttributes(source, FileAttributes.Normal);
             File.Delete(source);
@@ -351,23 +390,18 @@ public static class FileOperations
         progress.CompleteFile();
     }
 
-    private static void CopyFileWithProgress(string source, string target, bool overwrite, OperationProgress progress, CancellationToken ct)
+    /// <summary>
+    /// Copies into a temporary file next to the target and moves it into place only when it is
+    /// complete, so a cancelled or failed copy never destroys a file it was meant to replace.
+    /// </summary>
+    private static void CopyFileWithProgress(string source, string target, OperationProgress progress, CancellationToken ct)
     {
-        if (!overwrite && File.Exists(target))
-        {
-            throw new IOException($"The file '{target}' already exists.");
-        }
-
-        if (overwrite && File.Exists(target))
-        {
-            File.SetAttributes(target, FileAttributes.Normal);
-        }
-
+        string temp = Path.Combine(Path.GetDirectoryName(target)!, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.dctmp");
         bool completed = false;
         try
         {
             using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.SequentialScan))
-            using (var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize))
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize))
             {
                 output.SetLength(input.Length);
                 byte[] buffer = new byte[BufferSize];
@@ -383,7 +417,13 @@ public static class FileOperations
             }
 
             // Keep the metadata File.Copy would keep.
-            File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(source));
+            File.SetLastWriteTimeUtc(temp, File.GetLastWriteTimeUtc(source));
+            if (File.Exists(target))
+            {
+                File.SetAttributes(target, FileAttributes.Normal); // a read-only target cannot be replaced
+            }
+
+            File.Move(temp, target, overwrite: true);
             File.SetAttributes(target, File.GetAttributes(source));
             completed = true;
         }
@@ -391,7 +431,7 @@ public static class FileOperations
         {
             if (!completed)
             {
-                TryDelete(target); // never leave a half-written file behind
+                TryDelete(temp); // never leave a half-written file behind
             }
         }
     }
@@ -433,18 +473,6 @@ public static class FileOperations
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best effort.
-        }
-    }
-
-    private static void ClearReadOnly(string directory)
-    {
-        foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-        {
-            FileAttributes attrs = File.GetAttributes(file);
-            if ((attrs & FileAttributes.ReadOnly) != 0)
-            {
-                File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
-            }
         }
     }
 

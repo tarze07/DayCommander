@@ -69,7 +69,8 @@ internal static class Dialogs
     {
         if (result.Cancelled && !result.HasErrors)
         {
-            Info(app, operation, $"Cancelled. {result.FilesProcessed} of {result.FilesTotal} file(s) were done before stopping.\nA partly copied file is removed.");
+            string skipped = result.Skipped > 0 ? $" ({result.Skipped} skipped)" : string.Empty;
+            Info(app, operation, $"Stopped. {result.FilesProcessed} of {result.FilesTotal} file(s) were done{skipped}.\nNo partly copied file is left behind.");
             return;
         }
 
@@ -85,6 +86,7 @@ internal static class Dialogs
         }
 
         string cancelled = result.Cancelled ? " (cancelled)" : string.Empty;
-        Error(app, operation, $"{result.Succeeded} OK, {result.Errors.Count} failed{cancelled}:\n\n{details}");
+        string skippedNote = result.Skipped > 0 ? $", {result.Skipped} skipped" : string.Empty;
+        Error(app, operation, $"{result.Succeeded} OK, {result.Errors.Count} failed{skippedNote}{cancelled}:\n\n{details}");
     }
 }

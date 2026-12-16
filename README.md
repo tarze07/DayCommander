@@ -61,6 +61,24 @@ liczbę plików, prędkość oraz szacowany czas do końca. `Esc` lub przycisk *
 po bieżącym fragmencie 1 MB. Niedokończony plik jest usuwany, a przy przenoszeniu źródło zostaje nietknięte.
 Pliki skopiowane przed przerwaniem zostają w katalogu docelowym.
 
+### Gdy plik docelowy już istnieje
+
+Operacja zatrzymuje się i pyta osobno o każdy plik, pokazując rozmiar i datę obu wersji
+oraz informację, która jest nowsza:
+
+| Odpowiedź | Działanie |
+|---|---|
+| **Yes** | nadpisz ten plik |
+| **No** (domyślna, `Enter`) | pomiń ten plik |
+| **All** | nadpisz ten i wszystkie kolejne bez pytania |
+| **Older** | nadpisuj (bez dalszych pytań) tylko te pliki, których istniejąca wersja jest starsza |
+| **None** | pomiń ten i wszystkie kolejne konflikty |
+| **Abort** (`Esc`) | przerwij całą operację |
+
+Katalogi są scalane z istniejącymi. Plik jest kopiowany najpierw do pliku tymczasowego i dopiero
+po skopiowaniu w całości zastępuje istniejący, więc przerwanie nigdy nie niszczy nadpisywanego pliku.
+Przy przenoszeniu katalogu pominięte pliki zostają w źródle, a usuwane są tylko katalogi, które się opróżniły.
+
 ## Struktura
 
 ```
