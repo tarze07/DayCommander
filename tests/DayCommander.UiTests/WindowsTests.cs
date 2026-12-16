@@ -25,7 +25,8 @@ public sealed class WindowsTests
           .Type("cd " + systemRoot)
           .Press(Key.Enter)
           .WaitUntil("on system root", () => string.Equals(ui.Window.LeftState.CurrentPath, systemRoot, StringComparison.OrdinalIgnoreCase))
-          .WaitForText("Windows")
+          .Do("C:\\Windows is listed", () => Assert.Contains(ui.Window.LeftState.Entries, e => e.Name.Equals("Windows", StringComparison.OrdinalIgnoreCase)))
+          .WaitForText(systemRoot + "> ") // the command line prompt follows the panel
           .Quit();
 
         ui.Run();
@@ -47,7 +48,7 @@ public sealed class WindowsTests
           .Type("dir /b & echo %OS%")
           .Press(Key.Enter)
           .WaitForText("Windows_NT")
-          .WaitUntil("dir output", () => ui.Screen.Split('\n').Count(l => l.Contains("listed.txt")) >= 2)
+          .WaitUntil("dir output", () => ui.Screen.Split('\n').Any(l => l.TrimEnd() == "listed.txt"))
           .Press(Key.Esc)
           .Quit();
 

@@ -215,6 +215,7 @@ public sealed class MainWindowTests
           .Press(Key.Enter)
           .WaitUntil("in sub", () => ui.Window.LeftState.CurrentPath == ui.Left("sub"))
           .WaitForText("deeper")
+          .WaitForText(ui.Left("sub") + "> ") // the prompt follows the directory
           .Press(Key.Backspace)
           .WaitUntil("back up", () => ui.Window.LeftState.CurrentPath == ui.LeftPath)
           .Do("cursor on sub", () => Assert.Equal("sub", ui.Window.LeftState.Current?.Name))
@@ -265,6 +266,7 @@ public sealed class MainWindowTests
           .Type("cd target dir")
           .Press(Key.Enter)
           .WaitUntil("in target dir", () => ui.Window.LeftState.CurrentPath == ui.Left("target dir"))
+          .WaitForText(ui.Left("target dir") + "> ")
           .Quit();
 
         ui.Run();

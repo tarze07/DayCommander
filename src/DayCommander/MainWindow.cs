@@ -37,6 +37,9 @@ internal sealed partial class MainWindow : Runnable
         _activePanel = _left;
         _left.HasFocusChanged += (_, e) => OnPanelFocusChanged(_left, e.NewValue);
         _right.HasFocusChanged += (_, e) => OnPanelFocusChanged(_right, e.NewValue);
+        // The prompt shows the active panel's directory, so follow every directory change.
+        _left.State.DirectoryChanged += (_, _) => UpdatePrompt();
+        _right.State.DirectoryChanged += (_, _) => UpdatePrompt();
         keyBar.FunctionKeyClicked += (_, n) => HandleFunctionKey(n);
 
         _menuBar = BuildMenuBar();

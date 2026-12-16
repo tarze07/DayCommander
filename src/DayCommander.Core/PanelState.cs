@@ -1,4 +1,4 @@
-namespace DayCommander.Core;
+﻿namespace DayCommander.Core;
 
 public enum SortMode
 {
@@ -133,6 +133,9 @@ public sealed class PanelState
     }
 
     /// <summary>Changes directory. Returns false (and keeps the old directory) if it cannot be listed.</summary>
+    /// <summary>Raised after <see cref="CurrentPath"/> has changed.</summary>
+    public event EventHandler? DirectoryChanged;
+
     public bool ChangeDirectory(string path)
     {
         string full = Path.GetFullPath(path);
@@ -155,6 +158,11 @@ public sealed class PanelState
         if (!goingUp && _entries.Count > 0)
         {
             SetCursor(0);
+        }
+
+        if (!string.Equals(previous, full, StringComparison.Ordinal))
+        {
+            DirectoryChanged?.Invoke(this, EventArgs.Empty);
         }
 
         return true;
