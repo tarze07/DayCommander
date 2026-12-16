@@ -1,10 +1,16 @@
 name: release
 
-# Push a tag such as v0.1.0 to build DayCommander.exe on Windows, run all tests
-# and publish a GitHub release. Notes come from release-notes/<tag>.md.
+# Push a tag such as v0.1.0, or run this workflow by hand from the Actions tab
+# with a version number, to build DayCommander.exe on Windows, run all tests and
+# publish a GitHub release. Notes come from release-notes/<tag>.md.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version without "v", e.g. 0.2.0 (the tag v0.2.0 is created on the chosen branch)'
+        required: true
 
 permissions:
   contents: write
@@ -19,10 +25,28 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Version from tag
+      - name: Version and tag
         id: version
         shell: bash
-        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            version="${INPUT_VERSION#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Version must look like 1.2.3 or 1.2.3-beta.1, got '$INPUT_VERSION'"
+              exit 1
+            fi
+            if gh release view "v$version" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "::error::v$version already exists"
+              exit 1
+            fi
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
 
       - run: dotnet build -c Release -p:Version=${{ steps.version.outputs.version }}
       - run: dotnet test -c Release --no-build --blame-hang-timeout 5m
@@ -44,12 +68,12 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $name = "DayCommander-${{ github.ref_name }}-win-x64"
+          $name = "DayCommander-${{ steps.version.outputs.tag }}-win-x64"
           New-Item -ItemType Directory $name | Out-Null
           Copy-Item publish/DayCommander.exe, README.md $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
-          Copy-Item publish/DayCommander.exe "DayCommander-${{ github.ref_name }}-win-x64.exe"
-          Get-FileHash "$name.zip", "DayCommander-${{ github.ref_name }}-win-x64.exe" -Algorithm SHA256 |
+          Copy-Item publish/DayCommander.exe "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe"
+          Get-FileHash "$name.zip", "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe" -Algorithm SHA256 |
             ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Set-Content SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
@@ -58,12 +82,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          notes="release-notes/${GITHUB_REF_NAME}.md"
+          # For a manual run, gh creates the tag on the commit that was built.
+          notes="release-notes/${TAG}.md"
           if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$TAG" --target "$GITHUB_SHA" \
             --title "DayCommander ${{ steps.version.outputs.version }}" \
             "${args[@]}" \
-            "DayCommander-${GITHUB_REF_NAME}-win-x64.zip" \
-            "DayCommander-${GITHUB_REF_NAME}-win-x64.exe" \
+            "DayCommander-${TAG}-win-x64.zip" \
+            "DayCommander-${TAG}-win-x64.exe" \
             SHA256SUMS.txt
