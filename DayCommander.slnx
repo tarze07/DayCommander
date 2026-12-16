@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DayCommander.Core/DayCommander.Core.csproj" />
+    <Project Path="src/DayCommander/DayCommander.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DayCommander.Core.Tests/DayCommander.Core.Tests.csproj" />
+  </Folder>
+</Solution>
