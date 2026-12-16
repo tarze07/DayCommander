@@ -27,3 +27,14 @@ public class FormattingTests
     public void Wildcard_matches_dos_style(string name, string pattern, bool expected) =>
         Assert.Equal(expected, Wildcard.IsMatch(name, pattern));
 }
+
+public class FormatBytesTests
+{
+    [Theory]
+    [InlineData(512, "512 B")]
+    [InlineData(1536, "1.5 KB")]
+    [InlineData(151L * 1024 * 1024, "151 MB")]
+    [InlineData(1932735283L, "1.8 GB")]
+    public void FormatBytes_uses_units(long bytes, string expected) =>
+        Assert.Equal(expected, Formatting.FormatBytes(bytes));
+}

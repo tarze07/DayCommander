@@ -69,6 +69,12 @@ internal static class Dialogs
 
     public static void ShowResult(IApplication app, string operation, OperationResult result)
     {
+        if (result.Cancelled && !result.HasErrors)
+        {
+            Info(app, operation, $"Cancelled. {result.FilesProcessed} of {result.FilesTotal} file(s) were done before stopping.\nA partly copied file is removed.");
+            return;
+        }
+
         if (!result.HasErrors)
         {
             return;
@@ -80,6 +86,7 @@ internal static class Dialogs
             details += $"\n... and {result.Errors.Count - 10} more";
         }
 
-        Error(app, operation, $"{result.Succeeded} OK, {result.Errors.Count} failed:\n\n{details}");
+        string cancelled = result.Cancelled ? " (cancelled)" : string.Empty;
+        Error(app, operation, $"{result.Succeeded} OK, {result.Errors.Count} failed{cancelled}:\n\n{details}");
     }
 }

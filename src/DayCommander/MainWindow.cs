@@ -291,73 +291,53 @@ internal sealed class MainWindow : Runnable
 
         destination = Path.GetFullPath(Path.Combine(Active.State.CurrentPath, destination.Trim()));
 
-        OperationResult result;
+        List<TransferItem> items;
+        bool overwrite;
+
         if (targets.Count == 1 && !Directory.Exists(destination))
         {
-            // Destination is a new name: copy/rename the single item.
-            result = SingleToName(targets[0], destination, move);
+            // Destination is a new name for the single item.
+            FileEntry source = targets[0];
+            string? parent = Path.GetDirectoryName(destination);
+            if (parent is null || !Directory.Exists(parent))
+            {
+                Dialogs.Error(App!, verb, $"Target directory does not exist:\n{parent}");
+                return;
+            }
+
+            if (move && string.Equals(Path.GetDirectoryName(source.FullPath), parent, StringComparison.OrdinalIgnoreCase))
+            {
+                // Plain rename: instant, no progress needed.
+                FileOperations.Rename(source, Path.GetFileName(destination));
+                Active.Reload(Path.GetFileName(destination));
+                Passive.Reload();
+                return;
+            }
+
+            overwrite = File.Exists(destination) && Dialogs.Confirm(App!, "Overwrite", $"{Path.GetFileName(destination)} exists. Overwrite?");
+            if (File.Exists(destination) && !overwrite)
+            {
+                return;
+            }
+
+            items = [new TransferItem(source, destination)];
         }
         else
         {
-            bool overwrite = AskOverwrite(targets, destination);
-            result = move
-                ? FileOperations.Move(targets, destination, overwrite)
-                : FileOperations.Copy(targets, destination, overwrite);
+            overwrite = AskOverwrite(targets, destination);
+            items = targets.Select(t => new TransferItem(t, Path.Combine(destination, t.Name))).ToList();
         }
+
+        OperationResult result = ProgressDialog.Run(
+            App!,
+            move ? "Move" : "Copy",
+            showBytes: true,
+            (progress, ct) => FileOperations.Transfer(items, move, overwrite, progress, ct));
 
         Active.State.ClearSelection();
         Active.Reload();
         Passive.Reload();
         Dialogs.ShowResult(App!, verb, result);
-    }
-
-    private OperationResult SingleToName(FileEntry source, string destination, bool move)
-    {
-        var result = new OperationResult();
-        string? parent = Path.GetDirectoryName(destination);
-        if (parent is null || !Directory.Exists(parent))
-        {
-            result.Errors.Add($"Target directory does not exist: {parent}");
-            return result;
-        }
-
-        if (move && string.Equals(Path.GetDirectoryName(source.FullPath), parent, StringComparison.OrdinalIgnoreCase))
-        {
-            FileOperations.Rename(source, Path.GetFileName(destination));
-            result.Succeeded++;
-            return result;
-        }
-
-        // Copy/move into "parent" under a new name: do it through a temporary entry with the new name.
-        string newName = Path.GetFileName(destination);
-        bool overwrite = File.Exists(destination) && Dialogs.Confirm(App!, "Overwrite", $"{newName} exists. Overwrite?");
-        if (File.Exists(destination) && !overwrite)
-        {
-            return result;
-        }
-
-        if (source.IsDirectory)
-        {
-            OperationResult r = move ? FileOperations.Move([source], parent, overwrite) : FileOperations.Copy([source], parent, overwrite);
-            if (!r.HasErrors && newName != source.Name)
-            {
-                Directory.Move(Path.Combine(parent, source.Name), destination);
-            }
-
-            return r;
-        }
-
-        if (move)
-        {
-            File.Move(source.FullPath, destination, overwrite);
-        }
-        else
-        {
-            File.Copy(source.FullPath, destination, overwrite);
-        }
-
-        result.Succeeded++;
-        return result;
     }
 
     private bool AskOverwrite(IReadOnlyList<FileEntry> targets, string destination)
@@ -393,7 +373,11 @@ internal sealed class MainWindow : Runnable
             return;
         }
 
-        OperationResult result = FileOperations.Delete(targets);
+        OperationResult result = ProgressDialog.Run(
+            App!,
+            "Delete",
+            showBytes: false,
+            (progress, ct) => FileOperations.Delete(targets, progress, ct));
         Active.State.ClearSelection();
         Active.Reload();
         Passive.Reload();
