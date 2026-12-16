@@ -1,10 +1,17 @@
-using DayCommander;
+﻿using DayCommander;
 using DayCommander.Core;
 using Terminal.Gui.App;
 using Terminal.Gui.Input;
 using Terminal.Gui.Views;
 
 // Usage: DayCommander [leftPath] [rightPath]
+//        DayCommander --version
+if (args is ["--version"] or ["-v"])
+{
+    Console.WriteLine($"DayCommander {Program.Version}");
+    return;
+}
+
 SettingsStore store = SettingsStore.Default();
 AppSettings settings = store.Load();
 
@@ -22,3 +29,14 @@ string StartPath(string? remembered) =>
     settings.RememberDirectories && !string.IsNullOrEmpty(remembered) && Directory.Exists(remembered)
         ? remembered
         : Environment.CurrentDirectory;
+
+internal static partial class Program
+{
+    /// <summary>The product version without the "+commit" build suffix.</summary>
+    public static string Version { get; } =
+        (typeof(Program).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? "0.0.0")
+        .Split('+')[0];
+}

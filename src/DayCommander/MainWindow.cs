@@ -472,7 +472,7 @@ internal sealed partial class MainWindow : Runnable
     private void ShowHelp()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("DayCommander - keyboard");
+        sb.AppendLine($"DayCommander {Program.Version} - keyboard");
         sb.AppendLine();
         sb.AppendLine("Tab            switch panel");
         sb.AppendLine("Enter          open directory / file (or run command line)");
