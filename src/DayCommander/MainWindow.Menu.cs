@@ -5,7 +5,7 @@ using Terminal.Gui.Views;
 
 namespace DayCommander;
 
-/// <summary>The F9 pull-down menu: Left, File, Command, Right (like mc).</summary>
+/// <summary>The F9 pull-down menu: Left, File, Command, Options, Right (like mc).</summary>
 internal sealed partial class MainWindow
 {
     private MenuItem? _rightMenuFirst;
@@ -40,6 +40,8 @@ internal sealed partial class MainWindow
             new Line(),
             Item("_Help", Key.F1, ShowHelp),
         ]));
+
+        bar.Add(OptionsMenu());
 
         bar.Add(PanelMenu("_Right", () => _right, Key.F2.WithAlt, out _rightMenuFirst));
 

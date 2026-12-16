@@ -54,6 +54,23 @@ Wpisywany tekst trafia do wiersza poleceń pod panelami. Polecenie jest wykonywa
 tryb szybki (nowsza data), według rozmiaru lub dokładny (porównanie zawartości bajt po bajcie).
 *Rozmiary katalogów* liczy łączny rozmiar zaznaczonych katalogów (albo wszystkich) i pokazuje go w kolumnie *Size*.
 
+## Ustawienia (menu Options)
+
+| Pozycja | Co robi |
+|---|---|
+| **Configuration...** | automatyczny zapis przy wyjściu, zapamiętywanie katalogów paneli |
+| **Confirmation...** | czy pytać przed usunięciem, nadpisaniem pliku i wyjściem |
+| **Editor...** | program dla `F4` (pełna ścieżka do programu; puste = `%EDITOR%` albo Notatnik) |
+| **Save setup** | zapisuje od razu ustawienia i stan obu paneli |
+
+Zmiany opcji zapisują się od razu. Stan paneli (katalog, sortowanie, ukryte pliki) zapisuje się przy wyjściu,
+jeśli włączony jest automatyczny zapis, albo przez *Save setup*. Przy starcie panele wracają do zapamiętanych
+katalogów, chyba że katalogi podano w wierszu poleceń albo już nie istnieją.
+
+Plik ustawień: `%APPDATA%\DayCommander\settings.json` (Linux/macOS: `~/.config/DayCommander/settings.json`).
+To zwykły JSON, można go edytować ręcznie. Jeśli jest uszkodzony, program startuje z ustawieniami domyślnymi,
+pokazuje ostrzeżenie i zostawia kopię jako `settings.json.bak`.
+
 ## Kopiowanie, przenoszenie i usuwanie
 
 Operacje działają w tle, a okno postępu pokazuje bieżący plik, pasek dla pliku i dla całości,
@@ -94,4 +111,4 @@ dotnet test
 ## Ograniczenia obecnej wersji
 
 - Wiersz poleceń tylko przechwytuje wynik – programy interaktywne (np. `python` bez argumentów) nie działają.
-- Brak: wbudowanego edytora, menu użytkownika `F2`, menu *Options*, wyszukiwania, archiwów, FTP/SFTP, zapisywanej konfiguracji.
+- Brak: wbudowanego edytora, menu użytkownika `F2`, wyszukiwania, archiwów, FTP/SFTP, konfiguracji kolorów i układu.

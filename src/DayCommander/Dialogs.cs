@@ -65,6 +65,34 @@ internal static class Dialogs
         return dialog.Result == 1 ? list.SelectedItem : null;
     }
 
+    /// <summary>A dialog of check boxes. Returns the new values, or null when cancelled.</summary>
+    public static bool[]? Checkboxes(IApplication app, string title, IReadOnlyList<(string Label, bool Value)> items)
+    {
+        int width = Math.Min(app.Screen.Width - 4, Math.Max(36, items.Max(i => i.Label.Length) + 10));
+        using Dialog dialog = new() { Title = title, Width = width };
+
+        var boxes = new List<CheckBox>();
+        for (int i = 0; i < items.Count; i++)
+        {
+            CheckBox box = new()
+            {
+                X = 1,
+                Y = i,
+                Text = items[i].Label,
+                Value = items[i].Value ? CheckState.Checked : CheckState.UnChecked,
+            };
+            boxes.Add(box);
+            dialog.Add(box);
+        }
+
+        dialog.AddButton(new Button { Title = "_Cancel" });
+        dialog.AddButton(new Button { Title = "_OK" });
+        boxes[0].SetFocus();
+
+        app.Run(dialog);
+        return dialog.Result == 1 ? boxes.Select(b => b.Value == CheckState.Checked).ToArray() : null;
+    }
+
     public static void ShowResult(IApplication app, string operation, OperationResult result)
     {
         if (result.Cancelled && !result.HasErrors)

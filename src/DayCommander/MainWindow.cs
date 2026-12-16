@@ -16,18 +16,19 @@ internal sealed partial class MainWindow : Runnable
     private readonly CommandLineView _commandLine;
     private readonly MenuBar _menuBar;
 
-    public MainWindow()
-        : this(Environment.CurrentDirectory, Environment.CurrentDirectory)
-    {
-    }
+    private readonly SettingsStore _store;
+    private readonly AppSettings _settings;
 
-    public MainWindow(string leftPath, string rightPath)
+    public MainWindow(SettingsStore store, AppSettings settings, string leftPath, string rightPath)
     {
+        _store = store;
+        _settings = settings;
+
         Width = Dim.Fill();
         Height = Dim.Fill();
 
-        _left = new FilePanelView(new PanelState(leftPath)) { X = 0, Y = 1, Width = Dim.Percent(50), Height = Dim.Fill(2) };
-        _right = new FilePanelView(new PanelState(rightPath)) { X = Pos.Right(_left), Y = 1, Width = Dim.Fill(), Height = Dim.Fill(2) };
+        _left = new FilePanelView(CreatePanel(leftPath, settings.Left)) { X = 0, Y = 1, Width = Dim.Percent(50), Height = Dim.Fill(2) };
+        _right = new FilePanelView(CreatePanel(rightPath, settings.Right)) { X = Pos.Right(_left), Y = 1, Width = Dim.Fill(), Height = Dim.Fill(2) };
         _commandLine = new CommandLineView { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill() };
         KeyBarView keyBar = new() { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill() };
 
@@ -46,6 +47,18 @@ internal sealed partial class MainWindow : Runnable
     }
 
     private FilePanelView _activePanel = null!;
+
+    /// <summary>A problem to show once the window is up, e.g. an unreadable settings file.</summary>
+    public string? StartupWarning { get; init; }
+
+    protected override void OnIsRunningChanged(bool newIsRunning)
+    {
+        base.OnIsRunningChanged(newIsRunning);
+        if (newIsRunning && StartupWarning is { } warning)
+        {
+            App?.Invoke(() => Dialogs.Error(App!, "Settings", warning + "\nDefault settings are used."));
+        }
+    }
 
     /// <summary>
     /// The panel the user works in. Tracked explicitly, because while a menu or dialog is open
@@ -295,7 +308,7 @@ internal sealed partial class MainWindow : Runnable
             return;
         }
 
-        ShellRunner.Edit(entry.FullPath);
+        ShellRunner.Edit(entry.FullPath, _settings.Editor);
     }
 
     private void CopyOrMove(bool move)
@@ -351,7 +364,9 @@ internal sealed partial class MainWindow : Runnable
 
         // Existing files are asked about one by one, from the worker thread, while the copy waits.
         IApplication app = App!;
-        ConflictResolver conflicts = ConflictResolver.Ask(c => ConflictDialog.AskFromWorker(app, c));
+        ConflictResolver conflicts = _settings.ConfirmOverwrite
+            ? ConflictResolver.Ask(c => ConflictDialog.AskFromWorker(app, c))
+            : ConflictResolver.OverwriteAll();
 
         OperationResult result = ProgressDialog.Run(
             app,
@@ -387,7 +402,7 @@ internal sealed partial class MainWindow : Runnable
         }
 
         string what = targets.Count == 1 ? $"\"{targets[0].Name}\"" : $"{targets.Count} files/directories";
-        if (!Dialogs.Confirm(App!, "Delete", $"Delete {what}?"))
+        if (_settings.ConfirmDelete && !Dialogs.Confirm(App!, "Delete", $"Delete {what}?"))
         {
             return;
         }
@@ -461,6 +476,8 @@ internal sealed partial class MainWindow : Runnable
         sb.AppendLine();
         sb.AppendLine("Menu Left/Right: sort order, filter, hidden files, drive, rescan");
         sb.AppendLine("Menu Command:    swap panels, compare directories, directory sizes");
+        sb.AppendLine("Menu Options:    configuration, confirmations, editor, save setup");
+        sb.AppendLine($"Settings file:   {_store.FilePath}");
         sb.AppendLine();
         sb.AppendLine("Typing goes to the command line; 'cd <dir>' changes the panel directory.");
         App!.Run(ViewerWindow.FromText("Help", sb.ToString()));
@@ -468,10 +485,24 @@ internal sealed partial class MainWindow : Runnable
 
     private void Quit()
     {
-        if (Dialogs.Confirm(App!, "DayCommander", "Do you really want to quit?"))
+        if (_settings.ConfirmQuit && !Dialogs.Confirm(App!, "DayCommander", "Do you really want to quit?"))
         {
-            App!.RequestStop(this);
+            return;
         }
+
+        if (_settings.AutoSaveSetup)
+        {
+            SaveSetup(showConfirmation: false);
+        }
+
+        App!.RequestStop(this);
+    }
+
+    private static PanelState CreatePanel(string path, PanelSettings saved)
+    {
+        var state = new PanelState(path);
+        saved.ApplyTo(state);
+        return state;
     }
 
     private void UpdatePrompt()

@@ -74,11 +74,15 @@ internal static class ShellRunner
         }
     }
 
-    /// <summary>Starts an external editor for F4: %DAYCOMMANDER_EDITOR%, %EDITOR%, or notepad on Windows.</summary>
-    public static void Edit(string path)
+    /// <summary>
+    /// Starts an external editor for F4: the configured one, else %DAYCOMMANDER_EDITOR%, %EDITOR%,
+    /// or Notepad on Windows.
+    /// </summary>
+    public static void Edit(string path, string? configuredEditor)
     {
-        string? editor = Environment.GetEnvironmentVariable("DAYCOMMANDER_EDITOR")
-                         ?? Environment.GetEnvironmentVariable("EDITOR");
+        string? editor = string.IsNullOrWhiteSpace(configuredEditor) ? null : configuredEditor.Trim();
+        editor ??= Environment.GetEnvironmentVariable("DAYCOMMANDER_EDITOR")
+                   ?? Environment.GetEnvironmentVariable("EDITOR");
 
         editor ??= OperatingSystem.IsWindows() ? "notepad.exe" : "xdg-open";
         Process.Start(new ProcessStartInfo(editor) { ArgumentList = { path }, UseShellExecute = false });
