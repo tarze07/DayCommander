@@ -6,6 +6,11 @@ Nie zawiera kodu Midnight Commandera.
 
 Działa też na Linuksie i macOS, ale głównym celem jest Windows (Windows Terminal / konsola Windows 10+).
 
+## Pobranie
+
+Gotowy `DayCommander-vX.Y.Z-win-x64.exe` jest w zakładce **Releases** na GitHubie.
+To jeden plik, który działa bez instalacji i bez .NET.
+
 ## Uruchomienie
 
 ```bash
@@ -19,6 +24,22 @@ dotnet publish src/DayCommander -c Release -r win-x64 --self-contained -p:Publis
 ```
 
 Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander-win-x64`).
+
+### Nowe wydanie
+
+1. Opisz zmiany w `release-notes/vX.Y.Z.md`.
+2. Wypchnij tag na `main`:
+
+```bash
+git tag v0.2.0
+```
+
+```bash
+git push origin v0.2.0
+```
+
+Workflow `release` buduje exe na Windowsie z wersją z tagu i uruchamia wszystkie testy.
+Potem publikuje wydanie z plikami `.exe`, `.zip` i `SHA256SUMS.txt`.
 
 ## Klawisze
 
