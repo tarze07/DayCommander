@@ -33,7 +33,7 @@ Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander
 | `F4` | edycja w zewnętrznym edytorze (`%DAYCOMMANDER_EDITOR%`, `%EDITOR%` lub Notatnik) |
 | `F5` / `F6` | kopiuj / przenieś lub zmień nazwę (z oknem postępu, `Esc` anuluje) |
 | `F7` / `F8` | utwórz katalog / usuń |
-| `F9` | sortowanie, ukryte pliki |
+| `F9` | menu rozwijane (otwiera się po stronie aktywnego panelu) |
 | `F10` | wyjście |
 | `Alt+F1` / `Alt+F2` | wybór dysku dla lewego / prawego panelu |
 | `Ctrl+R` / `Ctrl+U` | odśwież / zamień panele |
@@ -41,6 +41,18 @@ Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander
 
 Wpisywany tekst trafia do wiersza poleceń pod panelami. Polecenie jest wykonywane przez `cmd.exe`
 (na Linuksie `/bin/sh`), a jego wynik pokazuje się w podglądzie. `cd <katalog>` zmienia katalog panelu.
+
+## Menu (F9)
+
+| Menu | Pozycje |
+|---|---|
+| **Left** / **Right** | kolejność sortowania (ponowny wybór odwraca kolejność), filtr plików wg maski, pokaż/ukryj ukryte pliki, wybór dysku, odświeżenie |
+| **File** | podgląd, edycja, kopiowanie, przenoszenie, nowy katalog, usuwanie, zaznaczanie wg maski, odwracanie zaznaczenia, wyjście |
+| **Command** | zamiana paneli, porównanie katalogów, rozmiary katalogów, pomoc |
+
+*Porównanie katalogów* zaznacza w obu panelach pliki, których brakuje po drugiej stronie albo które się różnią:
+tryb szybki (nowsza data), według rozmiaru lub dokładny (porównanie zawartości bajt po bajcie).
+*Rozmiary katalogów* liczy łączny rozmiar zaznaczonych katalogów (albo wszystkich) i pokazuje go w kolumnie *Size*.
 
 ## Kopiowanie, przenoszenie i usuwanie
 
@@ -64,4 +76,4 @@ dotnet test
 ## Ograniczenia obecnej wersji
 
 - Wiersz poleceń tylko przechwytuje wynik – programy interaktywne (np. `python` bez argumentów) nie działają.
-- Brak: wbudowanego edytora, menu `F2`/`F9` w stylu mc, wyszukiwania, porównywania katalogów, archiwów, FTP/SFTP, konfiguracji.
+- Brak: wbudowanego edytora, menu użytkownika `F2`, menu *Options*, wyszukiwania, archiwów, FTP/SFTP, zapisywanej konfiguracji.

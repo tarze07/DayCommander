@@ -217,7 +217,7 @@ internal sealed class FilePanelView : View
 
             if (!narrow)
             {
-                string size = entry.IsParentLink ? "UP--DIR" : entry.IsDirectory ? "<DIR>" : Formatting.FormatSize(entry.Size);
+                string size = entry.IsParentLink ? "UP--DIR" : entry.IsDirectory && !entry.SizeCalculated ? "<DIR>" : Formatting.FormatSize(entry.Size);
                 string time = entry.IsParentLink ? string.Empty : FormatTime(entry.LastWriteTime);
                 AddStr(1 + nameWidth, row + 2, isCursor ? " " : string.Empty);
                 AddStr(1 + nameWidth + 1, row + 2, size.PadLeft(SizeWidth));
@@ -281,6 +281,17 @@ internal sealed class FilePanelView : View
 
         SetAttribute(HasFocus ? Theme.ActivePath : Theme.PanelFrame);
         AddStr(Math.Max(1, (w - path.Length) / 2), 0, path);
+
+        // Active filter in the top-left corner
+        if (!string.IsNullOrEmpty(State.Filter) && State.Filter != "*")
+        {
+            SetAttribute(Theme.PanelHeader);
+            string filter = $"[{State.Filter}]";
+            if (filter.Length < w / 3)
+            {
+                AddStr(1, 0, filter);
+            }
+        }
 
         // Selection summary / free space in the bottom border
         SetAttribute(Theme.Selected);

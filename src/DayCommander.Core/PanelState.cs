@@ -33,6 +33,9 @@ public sealed class PanelState
 
     public bool ShowHidden { get; set; } = true;
 
+    /// <summary>Wildcard mask for files (e.g. "*.cs"); directories are always listed. Null or "*" shows all.</summary>
+    public string? Filter { get; set; }
+
     /// <summary>Error from the last refresh (e.g. access denied), or null.</summary>
     public string? LastError { get; private set; }
 
@@ -66,7 +69,8 @@ public sealed class PanelState
             {
                 IgnoreInaccessible = true,
                 AttributesToSkip = ShowHidden ? 0 : FileAttributes.Hidden | FileAttributes.System,
-            }).Select(FileEntry.FromInfo);
+            }).Select(FileEntry.FromInfo)
+              .Where(e => e.IsDirectory || string.IsNullOrEmpty(Filter) || Wildcard.IsMatch(e.Name, Filter));
 
             list.AddRange(Sort(children));
         }
@@ -202,6 +206,28 @@ public sealed class PanelState
     }
 
     public void ClearSelection() => _selected.Clear();
+
+    /// <summary>Selects the given entry names (used by directory comparison).</summary>
+    public void Select(IEnumerable<string> names)
+    {
+        foreach (string name in names)
+        {
+            if (_entries.Any(e => !e.IsParentLink && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                _selected.Add(name);
+            }
+        }
+    }
+
+    /// <summary>Shows a calculated total size for a directory entry (until the next refresh).</summary>
+    public void SetDirectorySize(string name, long size)
+    {
+        int i = _entries.FindIndex(e => e.IsDirectory && !e.IsParentLink && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (i >= 0)
+        {
+            _entries[i] = _entries[i] with { Size = size, SizeCalculated = true };
+        }
+    }
 
     public long SelectedBytes => _entries.Where(IsSelected).Sum(e => e.Size);
 }

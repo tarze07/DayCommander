@@ -50,21 +50,19 @@ internal static class Dialogs
         int width = Math.Min(app.Screen.Width - 4, Math.Max(30, items.Max(i => i.Length) + 6));
         int height = Math.Min(app.Screen.Height - 4, items.Count + 4);
 
-        using Dialog dialog = new() { Title = title, Width = width, Height = height };
+        using Dialog dialog = new() { Title = title, Width = width, Height = height + 2 };
         ListView list = new() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
         list.SetSource(new System.Collections.ObjectModel.ObservableCollection<string>(items));
-        int? chosen = null;
-
-        list.Accepted += (_, _) =>
-        {
-            chosen = list.SelectedItem;
-            app.RequestStop(dialog);
-        };
+        list.SelectedItem = 0; // a new ListView starts with no row selected
 
         dialog.Add(list);
+        dialog.AddButton(new Button { Title = "_Cancel" });
+        dialog.AddButton(new Button { Title = "_OK" });
         list.SetFocus();
+
+        // Enter on a row accepts the dialog like the default (last) button, so both end with Result == 1.
         app.Run(dialog);
-        return chosen;
+        return dialog.Result == 1 ? list.SelectedItem : null;
     }
 
     public static void ShowResult(IApplication app, string operation, OperationResult result)

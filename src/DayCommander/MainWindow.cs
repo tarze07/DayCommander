@@ -8,12 +8,13 @@ using Terminal.Gui.Views;
 
 namespace DayCommander;
 
-/// <summary>Two file panels, a command line and the function key bar.</summary>
-internal sealed class MainWindow : Runnable
+/// <summary>Menu bar, two file panels, a command line and the function key bar.</summary>
+internal sealed partial class MainWindow : Runnable
 {
     private readonly FilePanelView _left;
     private readonly FilePanelView _right;
     private readonly CommandLineView _commandLine;
+    private readonly MenuBar _menuBar;
 
     public MainWindow()
         : this(Environment.CurrentDirectory, Environment.CurrentDirectory)
@@ -25,23 +26,32 @@ internal sealed class MainWindow : Runnable
         Width = Dim.Fill();
         Height = Dim.Fill();
 
-        _left = new FilePanelView(new PanelState(leftPath)) { X = 0, Y = 0, Width = Dim.Percent(50), Height = Dim.Fill(2) };
-        _right = new FilePanelView(new PanelState(rightPath)) { X = Pos.Right(_left), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(2) };
+        _left = new FilePanelView(new PanelState(leftPath)) { X = 0, Y = 1, Width = Dim.Percent(50), Height = Dim.Fill(2) };
+        _right = new FilePanelView(new PanelState(rightPath)) { X = Pos.Right(_left), Y = 1, Width = Dim.Fill(), Height = Dim.Fill(2) };
         _commandLine = new CommandLineView { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill() };
         KeyBarView keyBar = new() { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill() };
 
         _left.FileActivated += (_, entry) => OpenFile(entry);
         _right.FileActivated += (_, entry) => OpenFile(entry);
-        _left.HasFocusChanged += (_, _) => UpdatePrompt();
-        _right.HasFocusChanged += (_, _) => UpdatePrompt();
+        _activePanel = _left;
+        _left.HasFocusChanged += (_, e) => OnPanelFocusChanged(_left, e.NewValue);
+        _right.HasFocusChanged += (_, e) => OnPanelFocusChanged(_right, e.NewValue);
         keyBar.FunctionKeyClicked += (_, n) => HandleFunctionKey(n);
 
-        Add(_left, _right, _commandLine, keyBar);
+        _menuBar = BuildMenuBar();
+
+        Add(_menuBar, _left, _right, _commandLine, keyBar);
         _left.SetFocus();
         UpdatePrompt();
     }
 
-    private FilePanelView Active => _right.HasFocus ? _right : _left;
+    private FilePanelView _activePanel = null!;
+
+    /// <summary>
+    /// The panel the user works in. Tracked explicitly, because while a menu or dialog is open
+    /// neither panel has focus.
+    /// </summary>
+    private FilePanelView Active => _activePanel;
 
     private FilePanelView Passive => Active == _left ? _right : _left;
 
@@ -155,10 +165,20 @@ internal sealed class MainWindow : Runnable
         6 => Key.F6, 7 => Key.F7, 8 => Key.F8, 9 => Key.F9, _ => Key.F10,
     };
 
-    private void HandleFunctionKey(int n)
+    private void OnPanelFocusChanged(FilePanelView panel, bool hasFocus)
     {
-        try
+        if (hasFocus && _activePanel != panel)
         {
+            FilePanelView previous = _activePanel;
+            _activePanel = panel;
+            previous.SetNeedsDraw();
+        }
+
+        UpdatePrompt();
+    }
+
+    private void HandleFunctionKey(int n) => Guard(() =>
+    {
             switch (n)
             {
                 case 1: ShowHelp(); break;
@@ -169,9 +189,17 @@ internal sealed class MainWindow : Runnable
                 case 6: CopyOrMove(move: true); break;
                 case 7: MakeDirectory(); break;
                 case 8: DeleteTargets(); break;
-                case 9: ChooseSort(); break;
+                case 9: OpenMenu(); break;
                 case 10: Quit(); break;
             }
+    });
+
+    /// <summary>Runs a user command and turns file system errors into an error box.</summary>
+    private void Guard(Action action)
+    {
+        try
+        {
+            action();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
         {
@@ -384,23 +412,22 @@ internal sealed class MainWindow : Runnable
         Dialogs.ShowResult(App!, "Delete", result);
     }
 
-    private void ChooseSort()
+    private void ChooseSort(FilePanelView panel)
     {
-        string[] options = ["Name", "Extension", "Size", "Modify time", "Reverse order", "Toggle hidden files"];
-        int? choice = Dialogs.Choose(App!, "Sort / view", options);
-        PanelState state = Active.State;
-        switch (choice)
+        string[] options = ["Name", "Extension", "Size", "Modify time"];
+        int? choice = Dialogs.Choose(App!, "Sort order", options);
+        if (choice is not { } i)
         {
-            case 0: state.SortMode = SortMode.Name; break;
-            case 1: state.SortMode = SortMode.Extension; break;
-            case 2: state.SortMode = SortMode.Size; break;
-            case 3: state.SortMode = SortMode.Time; break;
-            case 4: state.SortDescending = !state.SortDescending; break;
-            case 5: state.ShowHidden = !state.ShowHidden; break;
-            default: return;
+            return;
         }
 
-        Active.Reload();
+        SortMode mode = (SortMode)i;
+        PanelState state = panel.State;
+
+        // Choosing the current order again reverses it, as a quick way to sort descending.
+        state.SortDescending = state.SortMode == mode && !state.SortDescending;
+        state.SortMode = mode;
+        panel.Reload();
     }
 
     private void ChooseDrive(FilePanelView panel)
@@ -435,11 +462,14 @@ internal sealed class MainWindow : Runnable
         sb.AppendLine("F3 / F4        view / edit");
         sb.AppendLine("F5 / F6        copy / move or rename");
         sb.AppendLine("F7 / F8        make directory / delete");
-        sb.AppendLine("F9             sort and view options");
+        sb.AppendLine("F9             pull-down menu (Left / File / Command / Right)");
         sb.AppendLine("F10            quit");
         sb.AppendLine("Alt+F1/Alt+F2  choose drive for left / right panel");
         sb.AppendLine("Ctrl+R         refresh    Ctrl+U  swap panels");
         sb.AppendLine("Ctrl+Enter     put file name on the command line");
+        sb.AppendLine();
+        sb.AppendLine("Menu Left/Right: sort order, filter, hidden files, drive, rescan");
+        sb.AppendLine("Menu Command:    swap panels, compare directories, directory sizes");
         sb.AppendLine();
         sb.AppendLine("Typing goes to the command line; 'cd <dir>' changes the panel directory.");
         App!.Run(ViewerWindow.FromText("Help", sb.ToString()));
