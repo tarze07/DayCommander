@@ -36,6 +36,7 @@ Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander
 | `F9` | menu rozwijane (otwiera się po stronie aktywnego panelu) |
 | `F10` | wyjście |
 | `Alt+F1` / `Alt+F2` | wybór dysku dla lewego / prawego panelu |
+| `Alt+F7` | wyszukiwanie plików |
 | `Ctrl+R` / `Ctrl+U` | odśwież / zamień panele |
 | `Ctrl+Enter` | wstaw nazwę pliku do wiersza poleceń |
 
@@ -48,11 +49,26 @@ Wpisywany tekst trafia do wiersza poleceń pod panelami. Polecenie jest wykonywa
 |---|---|
 | **Left** / **Right** | kolejność sortowania (ponowny wybór odwraca kolejność), filtr plików wg maski, pokaż/ukryj ukryte pliki, wybór dysku, odświeżenie |
 | **File** | podgląd, edycja, kopiowanie, przenoszenie, nowy katalog, usuwanie, zaznaczanie wg maski, odwracanie zaznaczenia, wyjście |
-| **Command** | zamiana paneli, porównanie katalogów, rozmiary katalogów, pomoc |
+| **Command** | wyszukiwanie plików, zamiana paneli, porównanie katalogów, rozmiary katalogów, pomoc |
 
 *Porównanie katalogów* zaznacza w obu panelach pliki, których brakuje po drugiej stronie albo które się różnią:
 tryb szybki (nowsza data), według rozmiaru lub dokładny (porównanie zawartości bajt po bajcie).
 *Rozmiary katalogów* liczy łączny rozmiar zaznaczonych katalogów (albo wszystkich) i pokazuje go w kolumnie *Size*.
+
+## Wyszukiwanie plików (Alt+F7)
+
+Formularz: katalog startowy (domyślnie katalog aktywnego panelu), maska nazwy (kilka masek rozdzielonych
+`;` lub `,`, np. `*.cs;*.txt`), opcjonalnie tekst do znalezienia w plikach oraz opcje: podkatalogi,
+pomijanie ukrytych, wielkość liter, wyrażenie regularne (.NET).
+
+Wyniki pojawiają się na bieżąco: ścieżka względem katalogu startowego, a przy szukaniu tekstu także numer
+i treść pierwszego pasującego wiersza. `Enter` (*Chdir*) przechodzi do pliku: panel wchodzi do jego katalogu
+i ustawia na nim kursor. `F3` (*View*) otwiera podgląd od znalezionego wiersza. *Stop* zatrzymuje szukanie,
+zostawiając wyniki, *Again* wraca do formularza z poprzednimi ustawieniami, `Esc` zamyka.
+
+Pliki są czytane blokami, więc szukanie tekstu w dużych plikach binarnych nie zużywa dużo pamięci i daje się
+przerwać w każdej chwili. Łącza (junction, symlink) do katalogów nie są odwiedzane, bo mogą tworzyć pętle.
+Poza Windowsem pomijane są `/proc`, `/sys` i `/dev`, chyba że szukanie zaczyna się w nich.
 
 ## Ustawienia (menu Options)
 
@@ -111,4 +127,4 @@ dotnet test
 ## Ograniczenia obecnej wersji
 
 - Wiersz poleceń tylko przechwytuje wynik – programy interaktywne (np. `python` bez argumentów) nie działają.
-- Brak: wbudowanego edytora, menu użytkownika `F2`, wyszukiwania, archiwów, FTP/SFTP, konfiguracji kolorów i układu.
+- Brak: wbudowanego edytora, menu użytkownika `F2`, pokazywania wyników wyszukiwania w panelu (*panelize*), archiwów, FTP/SFTP, konfiguracji kolorów i układu.

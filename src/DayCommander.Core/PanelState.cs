@@ -119,6 +119,19 @@ public sealed class PanelState
 
     public void MoveCursor(int delta) => SetCursor(CursorIndex + delta);
 
+    /// <summary>Puts the cursor on the entry with this name. Returns false if it is not listed.</summary>
+    public bool FocusEntry(string name)
+    {
+        int i = _entries.FindIndex(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (i < 0)
+        {
+            return false;
+        }
+
+        SetCursor(i);
+        return true;
+    }
+
     /// <summary>Changes directory. Returns false (and keeps the old directory) if it cannot be listed.</summary>
     public bool ChangeDirectory(string path)
     {

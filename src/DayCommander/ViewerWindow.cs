@@ -31,7 +31,19 @@ internal sealed class ViewerWindow : Runnable
         Rebuild();
     }
 
-    public static ViewerWindow FromFile(string path)
+    /// <summary>Opens a file; in text mode, <paramref name="line"/> (1-based) is scrolled to the top.</summary>
+    public static ViewerWindow FromFile(string path, int line = 1)
+    {
+        ViewerWindow viewer = FromFileCore(path);
+        if (!viewer._hex && line > 1)
+        {
+            viewer._top = line - 1; // clamped to the text when drawn
+        }
+
+        return viewer;
+    }
+
+    private static ViewerWindow FromFileCore(string path)
     {
         using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         int length = (int)Math.Min(fs.Length, MaxBytes);

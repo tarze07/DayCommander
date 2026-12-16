@@ -34,6 +34,7 @@ internal sealed partial class MainWindow
 
         bar.Add(new MenuBarItem("_Command",
         [
+            Item("_Find file...", Key.F7.WithAlt, FindFile),
             Item("_Swap panels", Key.U.WithCtrl, SwapPanels),
             Item("_Compare directories...", null, CompareDirectories),
             Item("Show directory si_zes", null, CalculateDirectorySizes),
@@ -134,6 +135,42 @@ internal sealed partial class MainWindow
         if (left.Count == 0 && right.Count == 0)
         {
             Dialogs.Info(App!, "Compare directories", "The directories contain the same files.");
+        }
+    }
+
+    private SearchOptions? _lastSearch;
+
+    /// <summary>Alt+F7: find files by name and content, then jump to a result.</summary>
+    private void FindFile()
+    {
+        // A new search starts in the active panel; "Again" keeps the previous form as it was.
+        SearchOptions options = (_lastSearch ?? new SearchOptions { StartDirectory = Active.State.CurrentPath })
+            with { StartDirectory = Active.State.CurrentPath };
+
+        while (true)
+        {
+            if (FindForm.Ask(App!, options) is not { } chosen)
+            {
+                return;
+            }
+
+            _lastSearch = options = chosen;
+            (FindOutcome outcome, SearchHit? hit) = FindResultsDialog.Run(App!, chosen);
+
+            if (outcome == FindOutcome.Again)
+            {
+                continue;
+            }
+
+            if (outcome == FindOutcome.GoTo && hit is not null)
+            {
+                Active.NavigateTo(hit.Directory);
+                Active.State.FocusEntry(hit.Name);
+                Active.SetFocus();
+                Active.SetNeedsDraw();
+            }
+
+            return;
         }
     }
 

@@ -135,6 +135,12 @@ internal sealed partial class MainWindow : Runnable
             return true;
         }
 
+        if (key == Key.F7.WithAlt)
+        {
+            Guard(FindFile);
+            return true;
+        }
+
         if (key == Key.F1.WithAlt)
         {
             ChooseDrive(_left);
@@ -471,11 +477,12 @@ internal sealed partial class MainWindow : Runnable
         sb.AppendLine("F9             pull-down menu (Left / File / Command / Right)");
         sb.AppendLine("F10            quit");
         sb.AppendLine("Alt+F1/Alt+F2  choose drive for left / right panel");
+        sb.AppendLine("Alt+F7         find file (name mask, content, regex)");
         sb.AppendLine("Ctrl+R         refresh    Ctrl+U  swap panels");
         sb.AppendLine("Ctrl+Enter     put file name on the command line");
         sb.AppendLine();
         sb.AppendLine("Menu Left/Right: sort order, filter, hidden files, drive, rescan");
-        sb.AppendLine("Menu Command:    swap panels, compare directories, directory sizes");
+        sb.AppendLine("Menu Command:    find file, swap panels, compare directories, directory sizes");
         sb.AppendLine("Menu Options:    configuration, confirmations, editor, save setup");
         sb.AppendLine($"Settings file:   {_store.FilePath}");
         sb.AppendLine();
