@@ -50,25 +50,58 @@ internal static class Dialogs
         int width = Math.Min(app.Screen.Width - 4, Math.Max(30, items.Max(i => i.Length) + 6));
         int height = Math.Min(app.Screen.Height - 4, items.Count + 4);
 
-        using Dialog dialog = new() { Title = title, Width = width, Height = height };
+        using Dialog dialog = new() { Title = title, Width = width, Height = height + 2 };
         ListView list = new() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
         list.SetSource(new System.Collections.ObjectModel.ObservableCollection<string>(items));
-        int? chosen = null;
-
-        list.Accepted += (_, _) =>
-        {
-            chosen = list.SelectedItem;
-            app.RequestStop(dialog);
-        };
+        list.SelectedItem = 0; // a new ListView starts with no row selected
 
         dialog.Add(list);
+        dialog.AddButton(new Button { Title = "_Cancel" });
+        dialog.AddButton(new Button { Title = "_OK" });
         list.SetFocus();
+
+        // Enter on a row accepts the dialog like the default (last) button, so both end with Result == 1.
         app.Run(dialog);
-        return chosen;
+        return dialog.Result == 1 ? list.SelectedItem : null;
+    }
+
+    /// <summary>A dialog of check boxes. Returns the new values, or null when cancelled.</summary>
+    public static bool[]? Checkboxes(IApplication app, string title, IReadOnlyList<(string Label, bool Value)> items)
+    {
+        int width = Math.Min(app.Screen.Width - 4, Math.Max(36, items.Max(i => i.Label.Length) + 10));
+        using Dialog dialog = new() { Title = title, Width = width };
+
+        var boxes = new List<CheckBox>();
+        for (int i = 0; i < items.Count; i++)
+        {
+            CheckBox box = new()
+            {
+                X = 1,
+                Y = i,
+                Text = items[i].Label,
+                Value = items[i].Value ? CheckState.Checked : CheckState.UnChecked,
+            };
+            boxes.Add(box);
+            dialog.Add(box);
+        }
+
+        dialog.AddButton(new Button { Title = "_Cancel" });
+        dialog.AddButton(new Button { Title = "_OK" });
+        boxes[0].SetFocus();
+
+        app.Run(dialog);
+        return dialog.Result == 1 ? boxes.Select(b => b.Value == CheckState.Checked).ToArray() : null;
     }
 
     public static void ShowResult(IApplication app, string operation, OperationResult result)
     {
+        if (result.Cancelled && !result.HasErrors)
+        {
+            string skipped = result.Skipped > 0 ? $" ({result.Skipped} skipped)" : string.Empty;
+            Info(app, operation, $"Stopped. {result.FilesProcessed} of {result.FilesTotal} file(s) were done{skipped}.\nNo partly copied file is left behind.");
+            return;
+        }
+
         if (!result.HasErrors)
         {
             return;
@@ -80,6 +113,8 @@ internal static class Dialogs
             details += $"\n... and {result.Errors.Count - 10} more";
         }
 
-        Error(app, operation, $"{result.Succeeded} OK, {result.Errors.Count} failed:\n\n{details}");
+        string cancelled = result.Cancelled ? " (cancelled)" : string.Empty;
+        string skippedNote = result.Skipped > 0 ? $", {result.Skipped} skipped" : string.Empty;
+        Error(app, operation, $"{result.Succeeded} OK, {result.Errors.Count} failed{skippedNote}{cancelled}:\n\n{details}");
     }
 }

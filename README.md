@@ -31,31 +31,111 @@ Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander
 | `+`, `\`, `*` | zaznacz wg maski, odznacz wg maski, odwróć zaznaczenie |
 | `F3` | podgląd (tekst / hex, `F4` przełącza) |
 | `F4` | edycja w zewnętrznym edytorze (`%DAYCOMMANDER_EDITOR%`, `%EDITOR%` lub Notatnik) |
-| `F5` / `F6` | kopiuj / przenieś lub zmień nazwę |
+| `F5` / `F6` | kopiuj / przenieś lub zmień nazwę (z oknem postępu, `Esc` anuluje) |
 | `F7` / `F8` | utwórz katalog / usuń |
-| `F9` | sortowanie, ukryte pliki |
+| `F9` | menu rozwijane (otwiera się po stronie aktywnego panelu) |
 | `F10` | wyjście |
 | `Alt+F1` / `Alt+F2` | wybór dysku dla lewego / prawego panelu |
+| `Alt+F7` | wyszukiwanie plików |
 | `Ctrl+R` / `Ctrl+U` | odśwież / zamień panele |
 | `Ctrl+Enter` | wstaw nazwę pliku do wiersza poleceń |
 
 Wpisywany tekst trafia do wiersza poleceń pod panelami. Polecenie jest wykonywane przez `cmd.exe`
 (na Linuksie `/bin/sh`), a jego wynik pokazuje się w podglądzie. `cd <katalog>` zmienia katalog panelu.
 
+## Menu (F9)
+
+| Menu | Pozycje |
+|---|---|
+| **Left** / **Right** | kolejność sortowania (ponowny wybór odwraca kolejność), filtr plików wg maski, pokaż/ukryj ukryte pliki, wybór dysku, odświeżenie |
+| **File** | podgląd, edycja, kopiowanie, przenoszenie, nowy katalog, usuwanie, zaznaczanie wg maski, odwracanie zaznaczenia, wyjście |
+| **Command** | wyszukiwanie plików, zamiana paneli, porównanie katalogów, rozmiary katalogów, pomoc |
+
+*Porównanie katalogów* zaznacza w obu panelach pliki, których brakuje po drugiej stronie albo które się różnią:
+tryb szybki (nowsza data), według rozmiaru lub dokładny (porównanie zawartości bajt po bajcie).
+*Rozmiary katalogów* liczy łączny rozmiar zaznaczonych katalogów (albo wszystkich) i pokazuje go w kolumnie *Size*.
+
+## Wyszukiwanie plików (Alt+F7)
+
+Formularz: katalog startowy (domyślnie katalog aktywnego panelu), maska nazwy (kilka masek rozdzielonych
+`;` lub `,`, np. `*.cs;*.txt`), opcjonalnie tekst do znalezienia w plikach oraz opcje: podkatalogi,
+pomijanie ukrytych, wielkość liter, wyrażenie regularne (.NET).
+
+Wyniki pojawiają się na bieżąco: ścieżka względem katalogu startowego, a przy szukaniu tekstu także numer
+i treść pierwszego pasującego wiersza. `Enter` (*Chdir*) przechodzi do pliku: panel wchodzi do jego katalogu
+i ustawia na nim kursor. `F3` (*View*) otwiera podgląd od znalezionego wiersza. *Stop* zatrzymuje szukanie,
+zostawiając wyniki, *Again* wraca do formularza z poprzednimi ustawieniami, `Esc` zamyka.
+
+Pliki są czytane blokami, więc szukanie tekstu w dużych plikach binarnych nie zużywa dużo pamięci i daje się
+przerwać w każdej chwili. Łącza (junction, symlink) do katalogów nie są odwiedzane, bo mogą tworzyć pętle.
+Poza Windowsem pomijane są `/proc`, `/sys` i `/dev`, chyba że szukanie zaczyna się w nich.
+
+## Ustawienia (menu Options)
+
+| Pozycja | Co robi |
+|---|---|
+| **Configuration...** | automatyczny zapis przy wyjściu, zapamiętywanie katalogów paneli |
+| **Confirmation...** | czy pytać przed usunięciem, nadpisaniem pliku i wyjściem |
+| **Editor...** | program dla `F4` (pełna ścieżka do programu; puste = `%EDITOR%` albo Notatnik) |
+| **Save setup** | zapisuje od razu ustawienia i stan obu paneli |
+
+Zmiany opcji zapisują się od razu. Stan paneli (katalog, sortowanie, ukryte pliki) zapisuje się przy wyjściu,
+jeśli włączony jest automatyczny zapis, albo przez *Save setup*. Przy starcie panele wracają do zapamiętanych
+katalogów, chyba że katalogi podano w wierszu poleceń albo już nie istnieją.
+
+Plik ustawień: `%APPDATA%\DayCommander\settings.json` (Linux/macOS: `~/.config/DayCommander/settings.json`).
+To zwykły JSON, można go edytować ręcznie. Jeśli jest uszkodzony, program startuje z ustawieniami domyślnymi,
+pokazuje ostrzeżenie i zostawia kopię jako `settings.json.bak`.
+
+## Kopiowanie, przenoszenie i usuwanie
+
+Operacje działają w tle, a okno postępu pokazuje bieżący plik, pasek dla pliku i dla całości,
+liczbę plików, prędkość oraz szacowany czas do końca. `Esc` lub przycisk *Cancel* przerywa operację
+po bieżącym fragmencie 1 MB. Niedokończony plik jest usuwany, a przy przenoszeniu źródło zostaje nietknięte.
+Pliki skopiowane przed przerwaniem zostają w katalogu docelowym.
+
+### Gdy plik docelowy już istnieje
+
+Operacja zatrzymuje się i pyta osobno o każdy plik, pokazując rozmiar i datę obu wersji
+oraz informację, która jest nowsza:
+
+| Odpowiedź | Działanie |
+|---|---|
+| **Yes** | nadpisz ten plik |
+| **No** (domyślna, `Enter`) | pomiń ten plik |
+| **All** | nadpisz ten i wszystkie kolejne bez pytania |
+| **Older** | nadpisuj (bez dalszych pytań) tylko te pliki, których istniejąca wersja jest starsza |
+| **None** | pomiń ten i wszystkie kolejne konflikty |
+| **Abort** (`Esc`) | przerwij całą operację |
+
+Katalogi są scalane z istniejącymi. Plik jest kopiowany najpierw do pliku tymczasowego i dopiero
+po skopiowaniu w całości zastępuje istniejący, więc przerwanie nigdy nie niszczy nadpisywanego pliku.
+Przy przenoszeniu katalogu pominięte pliki zostają w źródle, a usuwane są tylko katalogi, które się opróżniły.
+
 ## Struktura
 
 ```
 src/DayCommander.Core/   logika bez UI: stan panelu, sortowanie, zaznaczanie, operacje na plikach
 src/DayCommander/        interfejs Terminal.Gui: panele, pasek klawiszy, wiersz poleceń, podgląd, okna dialogowe
-tests/                   testy jednostkowe (xUnit) dla DayCommander.Core
+tests/DayCommander.Core.Tests/  testy jednostkowe (xUnit) dla DayCommander.Core
+tests/DayCommander.UiTests/     testy interfejsu: prawdziwe okno w wirtualnym terminalu
 ```
 
 ```bash
 dotnet test
 ```
 
+Testy interfejsu uruchamiają `MainWindow` w wirtualnym terminalu ANSI z Terminal.Gui
+(ekran 120×40). Wysyłają klawisze tak, jakby wpisywał je użytkownik (F5, Enter, Esc, Alt+F7…),
+a potem sprawdzają tekst na ekranie i pliki na dysku. GitHub Actions uruchamia je na
+`windows-latest` i `ubuntu-latest`. `WindowsTests` działają tylko na Windowsie: dyski,
+`cmd.exe`, ścieżki z `\` i plik tylko do odczytu.
+
+Te testy nie sprawdzają prawdziwej konsoli Windows. Kolorów, obsługi klawiszy w Windows
+Terminal / conhost i uruchamiania Notatnika (F4) trzeba więc sprawdzić ręcznie na pliku
+`DayCommander.exe` z artefaktu `DayCommander-win-x64`.
+
 ## Ograniczenia obecnej wersji
 
-- Operacje na plikach wykonują się synchronicznie (brak paska postępu i anulowania przy dużych kopiach).
 - Wiersz poleceń tylko przechwytuje wynik – programy interaktywne (np. `python` bez argumentów) nie działają.
-- Brak: wbudowanego edytora, menu `F2`/`F9` w stylu mc, wyszukiwania, porównywania katalogów, archiwów, FTP/SFTP, konfiguracji.
+- Brak: wbudowanego edytora, menu użytkownika `F2`, pokazywania wyników wyszukiwania w panelu (*panelize*), archiwów, FTP/SFTP, konfiguracji kolorów i układu.

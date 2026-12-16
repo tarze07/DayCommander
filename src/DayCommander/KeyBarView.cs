@@ -8,7 +8,7 @@ namespace DayCommander;
 internal sealed class KeyBarView : View
 {
     private static readonly string[] Labels =
-        ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "Sort", "Quit"];
+        ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "PullDn", "Quit"];
 
     public KeyBarView()
     {

@@ -52,7 +52,7 @@ public class FileOperationsTests
         Assert.True(r.HasErrors);
         Assert.Equal("old", File.ReadAllText(Path.Combine(dest, "one.txt")));
 
-        r = FileOperations.Copy([Entry(file)], dest, overwrite: true);
+        r = FileOperations.Copy([Entry(file)], dest, ConflictResolver.OverwriteAll());
         Assert.False(r.HasErrors);
         Assert.Equal("new", File.ReadAllText(Path.Combine(dest, "one.txt")));
     }

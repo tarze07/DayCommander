@@ -26,6 +26,22 @@ public static class Formatting
         return value.ToString(format, CultureInfo.InvariantCulture) + Units[unit];
     }
 
+    /// <summary>Human-readable size for messages: "512 B", "151 MB", "1.8 GB".</summary>
+    public static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        int unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        string format = unit == 0 ? "0" : value < 10 ? "0.0" : "0";
+        return value.ToString(format, CultureInfo.InvariantCulture) + " " + units[unit];
+    }
+
     /// <summary>Fits text into a fixed width, truncating with "~" like mc does.</summary>
     public static string Fit(string text, int width)
     {

@@ -11,6 +11,9 @@ public sealed record FileEntry(
 {
     public const string ParentName = "..";
 
+    /// <summary>True when <see cref="Size"/> of a directory holds a calculated total.</summary>
+    public bool SizeCalculated { get; init; }
+
     public bool IsParentLink => Name == ParentName;
 
     public bool IsHidden => (Attributes & FileAttributes.Hidden) != 0;

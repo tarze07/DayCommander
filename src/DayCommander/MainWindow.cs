@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Text;
 using DayCommander.Core;
 using Terminal.Gui.App;
@@ -8,40 +8,71 @@ using Terminal.Gui.Views;
 
 namespace DayCommander;
 
-/// <summary>Two file panels, a command line and the function key bar.</summary>
-internal sealed class MainWindow : Runnable
+/// <summary>Menu bar, two file panels, a command line and the function key bar.</summary>
+internal sealed partial class MainWindow : Runnable
 {
     private readonly FilePanelView _left;
     private readonly FilePanelView _right;
     private readonly CommandLineView _commandLine;
+    private readonly MenuBar _menuBar;
 
-    public MainWindow()
-        : this(Environment.CurrentDirectory, Environment.CurrentDirectory)
-    {
-    }
+    private readonly SettingsStore _store;
+    private readonly AppSettings _settings;
 
-    public MainWindow(string leftPath, string rightPath)
+    public MainWindow(SettingsStore store, AppSettings settings, string leftPath, string rightPath)
     {
+        _store = store;
+        _settings = settings;
+
         Width = Dim.Fill();
         Height = Dim.Fill();
 
-        _left = new FilePanelView(new PanelState(leftPath)) { X = 0, Y = 0, Width = Dim.Percent(50), Height = Dim.Fill(2) };
-        _right = new FilePanelView(new PanelState(rightPath)) { X = Pos.Right(_left), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(2) };
+        _left = new FilePanelView(CreatePanel(leftPath, settings.Left)) { X = 0, Y = 1, Width = Dim.Percent(50), Height = Dim.Fill(2) };
+        _right = new FilePanelView(CreatePanel(rightPath, settings.Right)) { X = Pos.Right(_left), Y = 1, Width = Dim.Fill(), Height = Dim.Fill(2) };
         _commandLine = new CommandLineView { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill() };
         KeyBarView keyBar = new() { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill() };
 
         _left.FileActivated += (_, entry) => OpenFile(entry);
         _right.FileActivated += (_, entry) => OpenFile(entry);
-        _left.HasFocusChanged += (_, _) => UpdatePrompt();
-        _right.HasFocusChanged += (_, _) => UpdatePrompt();
+        _activePanel = _left;
+        _left.HasFocusChanged += (_, e) => OnPanelFocusChanged(_left, e.NewValue);
+        _right.HasFocusChanged += (_, e) => OnPanelFocusChanged(_right, e.NewValue);
+        // The prompt shows the active panel's directory, so follow every directory change.
+        _left.State.DirectoryChanged += (_, _) => UpdatePrompt();
+        _right.State.DirectoryChanged += (_, _) => UpdatePrompt();
         keyBar.FunctionKeyClicked += (_, n) => HandleFunctionKey(n);
 
-        Add(_left, _right, _commandLine, keyBar);
+        _menuBar = BuildMenuBar();
+
+        Add(_menuBar, _left, _right, _commandLine, keyBar);
         _left.SetFocus();
         UpdatePrompt();
     }
 
-    private FilePanelView Active => _right.HasFocus ? _right : _left;
+    private FilePanelView _activePanel = null!;
+
+    // For the UI tests.
+    internal PanelState LeftState => _left.State;
+    internal PanelState RightState => _right.State;
+    internal PanelState ActiveState => Active.State;
+
+    /// <summary>A problem to show once the window is up, e.g. an unreadable settings file.</summary>
+    public string? StartupWarning { get; init; }
+
+    protected override void OnIsRunningChanged(bool newIsRunning)
+    {
+        base.OnIsRunningChanged(newIsRunning);
+        if (newIsRunning && StartupWarning is { } warning)
+        {
+            App?.Invoke(() => Dialogs.Error(App!, "Settings", warning + "\nDefault settings are used."));
+        }
+    }
+
+    /// <summary>
+    /// The panel the user works in. Tracked explicitly, because while a menu or dialog is open
+    /// neither panel has focus.
+    /// </summary>
+    private FilePanelView Active => _activePanel;
 
     private FilePanelView Passive => Active == _left ? _right : _left;
 
@@ -112,6 +143,12 @@ internal sealed class MainWindow : Runnable
             return true;
         }
 
+        if (key == Key.F7.WithAlt)
+        {
+            Guard(FindFile);
+            return true;
+        }
+
         if (key == Key.F1.WithAlt)
         {
             ChooseDrive(_left);
@@ -155,10 +192,20 @@ internal sealed class MainWindow : Runnable
         6 => Key.F6, 7 => Key.F7, 8 => Key.F8, 9 => Key.F9, _ => Key.F10,
     };
 
-    private void HandleFunctionKey(int n)
+    private void OnPanelFocusChanged(FilePanelView panel, bool hasFocus)
     {
-        try
+        if (hasFocus && _activePanel != panel)
         {
+            FilePanelView previous = _activePanel;
+            _activePanel = panel;
+            previous.SetNeedsDraw();
+        }
+
+        UpdatePrompt();
+    }
+
+    private void HandleFunctionKey(int n) => Guard(() =>
+    {
             switch (n)
             {
                 case 1: ShowHelp(); break;
@@ -169,9 +216,17 @@ internal sealed class MainWindow : Runnable
                 case 6: CopyOrMove(move: true); break;
                 case 7: MakeDirectory(); break;
                 case 8: DeleteTargets(); break;
-                case 9: ChooseSort(); break;
+                case 9: OpenMenu(); break;
                 case 10: Quit(); break;
             }
+    });
+
+    /// <summary>Runs a user command and turns file system errors into an error box.</summary>
+    private void Guard(Action action)
+    {
+        try
+        {
+            action();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or ArgumentException)
         {
@@ -267,7 +322,7 @@ internal sealed class MainWindow : Runnable
             return;
         }
 
-        ShellRunner.Edit(entry.FullPath);
+        ShellRunner.Edit(entry.FullPath, _settings.Editor);
     }
 
     private void CopyOrMove(bool move)
@@ -291,79 +346,52 @@ internal sealed class MainWindow : Runnable
 
         destination = Path.GetFullPath(Path.Combine(Active.State.CurrentPath, destination.Trim()));
 
-        OperationResult result;
+        List<TransferItem> items;
+
         if (targets.Count == 1 && !Directory.Exists(destination))
         {
-            // Destination is a new name: copy/rename the single item.
-            result = SingleToName(targets[0], destination, move);
+            // Destination is a new name for the single item.
+            FileEntry source = targets[0];
+            string? parent = Path.GetDirectoryName(destination);
+            if (parent is null || !Directory.Exists(parent))
+            {
+                Dialogs.Error(App!, verb, $"Target directory does not exist:\n{parent}");
+                return;
+            }
+
+            bool sameDirectory = string.Equals(Path.GetDirectoryName(source.FullPath), parent, StringComparison.OrdinalIgnoreCase);
+            if (move && sameDirectory && !File.Exists(destination))
+            {
+                // Plain rename: instant, no progress needed.
+                FileOperations.Rename(source, Path.GetFileName(destination));
+                Active.Reload(Path.GetFileName(destination));
+                Passive.Reload();
+                return;
+            }
+
+            items = [new TransferItem(source, destination)];
         }
         else
         {
-            bool overwrite = AskOverwrite(targets, destination);
-            result = move
-                ? FileOperations.Move(targets, destination, overwrite)
-                : FileOperations.Copy(targets, destination, overwrite);
+            items = targets.Select(t => new TransferItem(t, Path.Combine(destination, t.Name))).ToList();
         }
+
+        // Existing files are asked about one by one, from the worker thread, while the copy waits.
+        IApplication app = App!;
+        ConflictResolver conflicts = _settings.ConfirmOverwrite
+            ? ConflictResolver.Ask(c => ConflictDialog.AskFromWorker(app, c))
+            : ConflictResolver.OverwriteAll();
+
+        OperationResult result = ProgressDialog.Run(
+            app,
+            move ? "Move" : "Copy",
+            showBytes: true,
+            (progress, ct) => FileOperations.Transfer(items, move, conflicts, progress, ct));
 
         Active.State.ClearSelection();
         Active.Reload();
         Passive.Reload();
         Dialogs.ShowResult(App!, verb, result);
-    }
-
-    private OperationResult SingleToName(FileEntry source, string destination, bool move)
-    {
-        var result = new OperationResult();
-        string? parent = Path.GetDirectoryName(destination);
-        if (parent is null || !Directory.Exists(parent))
-        {
-            result.Errors.Add($"Target directory does not exist: {parent}");
-            return result;
-        }
-
-        if (move && string.Equals(Path.GetDirectoryName(source.FullPath), parent, StringComparison.OrdinalIgnoreCase))
-        {
-            FileOperations.Rename(source, Path.GetFileName(destination));
-            result.Succeeded++;
-            return result;
-        }
-
-        // Copy/move into "parent" under a new name: do it through a temporary entry with the new name.
-        string newName = Path.GetFileName(destination);
-        bool overwrite = File.Exists(destination) && Dialogs.Confirm(App!, "Overwrite", $"{newName} exists. Overwrite?");
-        if (File.Exists(destination) && !overwrite)
-        {
-            return result;
-        }
-
-        if (source.IsDirectory)
-        {
-            OperationResult r = move ? FileOperations.Move([source], parent, overwrite) : FileOperations.Copy([source], parent, overwrite);
-            if (!r.HasErrors && newName != source.Name)
-            {
-                Directory.Move(Path.Combine(parent, source.Name), destination);
-            }
-
-            return r;
-        }
-
-        if (move)
-        {
-            File.Move(source.FullPath, destination, overwrite);
-        }
-        else
-        {
-            File.Copy(source.FullPath, destination, overwrite);
-        }
-
-        result.Succeeded++;
-        return result;
-    }
-
-    private bool AskOverwrite(IReadOnlyList<FileEntry> targets, string destination)
-    {
-        int conflicts = targets.Count(t => File.Exists(Path.Combine(destination, t.Name)) || Directory.Exists(Path.Combine(destination, t.Name)));
-        return conflicts > 0 && Dialogs.Confirm(App!, "Overwrite", $"{conflicts} item(s) already exist in the target. Overwrite them?");
     }
 
     private void MakeDirectory()
@@ -388,35 +416,38 @@ internal sealed class MainWindow : Runnable
         }
 
         string what = targets.Count == 1 ? $"\"{targets[0].Name}\"" : $"{targets.Count} files/directories";
-        if (!Dialogs.Confirm(App!, "Delete", $"Delete {what}?"))
+        if (_settings.ConfirmDelete && !Dialogs.Confirm(App!, "Delete", $"Delete {what}?"))
         {
             return;
         }
 
-        OperationResult result = FileOperations.Delete(targets);
+        OperationResult result = ProgressDialog.Run(
+            App!,
+            "Delete",
+            showBytes: false,
+            (progress, ct) => FileOperations.Delete(targets, progress, ct));
         Active.State.ClearSelection();
         Active.Reload();
         Passive.Reload();
         Dialogs.ShowResult(App!, "Delete", result);
     }
 
-    private void ChooseSort()
+    private void ChooseSort(FilePanelView panel)
     {
-        string[] options = ["Name", "Extension", "Size", "Modify time", "Reverse order", "Toggle hidden files"];
-        int? choice = Dialogs.Choose(App!, "Sort / view", options);
-        PanelState state = Active.State;
-        switch (choice)
+        string[] options = ["Name", "Extension", "Size", "Modify time"];
+        int? choice = Dialogs.Choose(App!, "Sort order", options);
+        if (choice is not { } i)
         {
-            case 0: state.SortMode = SortMode.Name; break;
-            case 1: state.SortMode = SortMode.Extension; break;
-            case 2: state.SortMode = SortMode.Size; break;
-            case 3: state.SortMode = SortMode.Time; break;
-            case 4: state.SortDescending = !state.SortDescending; break;
-            case 5: state.ShowHidden = !state.ShowHidden; break;
-            default: return;
+            return;
         }
 
-        Active.Reload();
+        SortMode mode = (SortMode)i;
+        PanelState state = panel.State;
+
+        // Choosing the current order again reverses it, as a quick way to sort descending.
+        state.SortDescending = state.SortMode == mode && !state.SortDescending;
+        state.SortMode = mode;
+        panel.Reload();
     }
 
     private void ChooseDrive(FilePanelView panel)
@@ -451,11 +482,17 @@ internal sealed class MainWindow : Runnable
         sb.AppendLine("F3 / F4        view / edit");
         sb.AppendLine("F5 / F6        copy / move or rename");
         sb.AppendLine("F7 / F8        make directory / delete");
-        sb.AppendLine("F9             sort and view options");
+        sb.AppendLine("F9             pull-down menu (Left / File / Command / Right)");
         sb.AppendLine("F10            quit");
         sb.AppendLine("Alt+F1/Alt+F2  choose drive for left / right panel");
+        sb.AppendLine("Alt+F7         find file (name mask, content, regex)");
         sb.AppendLine("Ctrl+R         refresh    Ctrl+U  swap panels");
         sb.AppendLine("Ctrl+Enter     put file name on the command line");
+        sb.AppendLine();
+        sb.AppendLine("Menu Left/Right: sort order, filter, hidden files, drive, rescan");
+        sb.AppendLine("Menu Command:    find file, swap panels, compare directories, directory sizes");
+        sb.AppendLine("Menu Options:    configuration, confirmations, editor, save setup");
+        sb.AppendLine($"Settings file:   {_store.FilePath}");
         sb.AppendLine();
         sb.AppendLine("Typing goes to the command line; 'cd <dir>' changes the panel directory.");
         App!.Run(ViewerWindow.FromText("Help", sb.ToString()));
@@ -463,10 +500,24 @@ internal sealed class MainWindow : Runnable
 
     private void Quit()
     {
-        if (Dialogs.Confirm(App!, "DayCommander", "Do you really want to quit?"))
+        if (_settings.ConfirmQuit && !Dialogs.Confirm(App!, "DayCommander", "Do you really want to quit?"))
         {
-            App!.RequestStop(this);
+            return;
         }
+
+        if (_settings.AutoSaveSetup)
+        {
+            SaveSetup(showConfirmation: false);
+        }
+
+        App!.RequestStop(this);
+    }
+
+    private static PanelState CreatePanel(string path, PanelSettings saved)
+    {
+        var state = new PanelState(path);
+        saved.ApplyTo(state);
+        return state;
     }
 
     private void UpdatePrompt()

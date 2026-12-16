@@ -86,3 +86,51 @@ public class PanelStateTests
         Assert.NotNull(state.LastError);
     }
 }
+
+public class PanelStateFilterTests
+{
+    [Fact]
+    public void Filter_hides_non_matching_files_but_keeps_directories()
+    {
+        using var t = new TempDir();
+        t.File("a.cs");
+        t.File("b.txt");
+        t.Dir("src");
+
+        var state = new PanelState(t.Path) { Filter = "*.cs" };
+        state.Refresh();
+
+        Assert.Equal(["..", "src", "a.cs"], state.Entries.Select(e => e.Name));
+    }
+
+    [Fact]
+    public void Directory_size_is_shown_until_refresh()
+    {
+        using var t = new TempDir();
+        t.Dir("src");
+
+        var state = new PanelState(t.Path);
+        state.Refresh();
+        state.SetDirectorySize("src", 1234);
+
+        FileEntry dir = state.Entries.Single(e => e.Name == "src");
+        Assert.True(dir.SizeCalculated);
+        Assert.Equal(1234, dir.Size);
+
+        state.Refresh();
+        Assert.False(state.Entries.Single(e => e.Name == "src").SizeCalculated);
+    }
+
+    [Fact]
+    public void Select_ignores_unknown_names_and_parent_link()
+    {
+        using var t = new TempDir();
+        t.File("a.txt");
+
+        var state = new PanelState(t.Path);
+        state.Refresh();
+        state.Select(["a.txt", "missing.txt", ".."]);
+
+        Assert.Equal(["a.txt"], state.SelectedNames);
+    }
+}
