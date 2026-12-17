@@ -46,7 +46,8 @@ fn enter_opens_a_directory_and_backspace_goes_back() {
     ui.enter();
     assert_eq!(ui.app.active_panel().path(), l.path().join("docs"));
     assert!(ui.screen().contains("guide.md"));
-    assert!(ui.screen().contains(&format!("{}>", l.path().join("docs").display())));
+    // Long paths are shortened to "...", so look at the end of the prompt only.
+    assert!(ui.screen().contains(&format!("{}docs>", std::path::MAIN_SEPARATOR)));
     ui.key(KeyCode::Backspace);
     assert_eq!(ui.app.active_panel().path(), l.path());
     assert_eq!(ui.current_name(), "docs", "the cursor goes back to the directory we came from");
@@ -269,7 +270,7 @@ fn command_line_cd_changes_directory_and_other_commands_go_to_the_shell() {
     assert!(ui.screen().contains("> cd docs"));
     ui.enter();
     assert_eq!(ui.app.active_panel().path(), l.path().join("docs"));
-    assert!(ui.screen().contains(&format!("{}>", l.path().join("docs").display())), "the prompt follows cd");
+    assert!(ui.screen().contains(&format!("{}docs>", std::path::MAIN_SEPARATOR)), "the prompt follows cd");
 
     ui.type_text("echo hi");
     ui.enter();
