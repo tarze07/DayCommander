@@ -1,0 +1,37 @@
+[package]
+name = "daycommander-rs"
+version = "0.2.0"
+edition = "2024"
+description = "Two-panel file manager in the style of Midnight Commander (Rust + ratatui)"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "daycommander-rs"
+path = "src/main.rs"
+
+[lib]
+name = "daycommander"
+path = "src/lib.rs"
+
+[dependencies]
+ratatui = "0.30"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -10,6 +10,7 @@ Działa też na Linuksie i macOS, ale głównym celem jest Windows (Windows Term
 
 Gotowy `DayCommander-vX.Y.Z-win-x64.exe` jest w zakładce **Releases** na GitHubie.
 To jeden plik, który działa bez instalacji i bez .NET.
+Obok jest `DayCommander-rs-vX.Y.Z-win-x64.exe`: ta sama aplikacja napisana w Rust (patrz [Wersja w Rust](#wersja-w-rust--ratatui)), plik ma ok. 2,5 MB.
 
 ## Uruchomienie
 
@@ -210,6 +211,33 @@ a potem sprawdzają tekst na ekranie i pliki na dysku. GitHub Actions uruchamia 
 Te testy nie sprawdzają prawdziwej konsoli Windows. Kolorów, obsługi klawiszy w Windows
 Terminal / conhost i uruchamiania Notatnika (F4) trzeba więc sprawdzić ręcznie na pliku
 `DayCommander.exe` z artefaktu `DayCommander-win-x64`.
+
+## Wersja w Rust + ratatui
+
+W katalogu [`rust/`](rust/) jest druga, niezależna implementacja DayCommandera w **Rust**
+z biblioteką **[ratatui](https://ratatui.rs) 0.30** (i crossterm). Ma te same klawisze, menu F9,
+kopiowanie i przenoszenie w tle z postępem, pytanie o nadpisanie, wyszukiwanie (Alt+F7),
+podgląd F3 (tekst/hex), menu Options i skórki. Wbudowane skórki są te same, a własne
+`*.json` są czytane z tego samego katalogu `skins`, co w wersji C#.
+
+```bash
+cd rust
+cargo run --release -- [lewy_katalog] [prawy_katalog]
+cargo test
+```
+
+Na Windows `cargo build --release` daje jeden plik `target\release\daycommander-rs.exe`
+(ok. 2,5 MB, bez zależności; runtime C jest wkompilowany statycznie).
+
+Różnice względem wersji C#:
+
+- ustawienia są w osobnym pliku `settings-rs.json` (obok `settings.json`), więc obie wersje mogą działać jednocześnie;
+- program z linii poleceń uruchamia się w zwykłej konsoli, a panele wracają po naciśnięciu Enter (jak w mc);
+- obsługa myszy: klik w menu, w pasek klawiszy i w pliki, dwuklik, kółko.
+
+Struktura: `src/app.rs` (stan i klawisze), `src/ui.rs` (rysowanie), `src/ops.rs` (kopiowanie,
+przenoszenie, usuwanie w wątku), `src/panel.rs`, `src/search.rs`, `src/skin.rs`, `src/settings.rs`.
+Testy w `tests/ui.rs` sterują całym programem na wirtualnym terminalu (`TestBackend`) klawisz po klawiszu.
 
 ## Ograniczenia obecnej wersji
 

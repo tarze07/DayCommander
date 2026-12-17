@@ -1,7 +1,8 @@
 name: release
 
 # Push a tag such as v0.1.0, or run this workflow by hand from the Actions tab
-# with a version number, to build DayCommander.exe on Windows, run all tests and
+# with a version number, to build DayCommander.exe (C#) and DayCommander-rs.exe
+# (Rust) on Windows, run all tests and
 # publish a GitHub release. Notes come from release-notes/<tag>.md.
 on:
   push:
@@ -24,6 +25,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Version and tag
         id: version
@@ -65,6 +67,18 @@ jobs:
           echo "$out"
           test "$out" = "DayCommander ${{ steps.version.outputs.version }}"
 
+      - name: Build the Rust version
+        working-directory: rust
+        shell: bash
+        env:
+          DAYCOMMANDER_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+          out=$(./target/release/daycommander-rs.exe --version | tr -d '\r')
+          echo "$out"
+          test "$out" = "DayCommander (Rust) ${{ steps.version.outputs.version }}"
+
       - name: Package
         shell: pwsh
         run: |
@@ -73,7 +87,8 @@ jobs:
           Copy-Item publish/DayCommander.exe, README.md $name
           Compress-Archive -Path $name -DestinationPath "$name.zip"
           Copy-Item publish/DayCommander.exe "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe"
-          Get-FileHash "$name.zip", "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe" -Algorithm SHA256 |
+          Copy-Item rust/target/release/daycommander-rs.exe "DayCommander-rs-${{ steps.version.outputs.tag }}-win-x64.exe"
+          Get-FileHash "$name.zip", "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe", "DayCommander-rs-${{ steps.version.outputs.tag }}-win-x64.exe" -Algorithm SHA256 |
             ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Set-Content SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
@@ -92,4 +107,5 @@ jobs:
             "${args[@]}" \
             "DayCommander-${TAG}-win-x64.zip" \
             "DayCommander-${TAG}-win-x64.exe" \
+            "DayCommander-rs-${TAG}-win-x64.exe" \
             SHA256SUMS.txt
