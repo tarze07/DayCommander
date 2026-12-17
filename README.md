@@ -30,19 +30,19 @@ Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander
 
 1. Opisz zmiany w `release-notes/vX.Y.Z.md` i zmerguj je do `main`. Bez tego pliku GitHub sam wygeneruje listę zmian.
 2. Uruchom wydanie na jeden z dwóch sposobów:
-   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.2.0`) i kliknij **Run workflow**. Tag `v0.2.0` powstanie sam.
+   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.3.0`) i kliknij **Run workflow**. Tag `v0.3.0` powstanie sam.
    - **Gitem:** wypchnij tag na `main`:
 
 ```bash
-git tag v0.2.0 origin/main
+git tag v0.3.0 origin/main
 ```
 
 ```bash
-git push origin v0.2.0
+git push origin v0.3.0
 ```
 
 Workflow `release` buduje exe na Windowsie z podaną wersją i uruchamia wszystkie testy.
-Potem publikuje wydanie z plikami `.exe`, `.zip` i `SHA256SUMS.txt`.
+Buduje też wersję Rust i publikuje wydanie z plikami `.exe` (C# i Rust), `.zip` i `SHA256SUMS.txt`.
 Gotowe wydania są w zakładce **Releases**.
 
 ## Klawisze
