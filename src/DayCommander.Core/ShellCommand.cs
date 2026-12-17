@@ -42,10 +42,11 @@ public static class ShellCommand
         }
         else
         {
-            target = Path.Combine(cwd, arg);
+            target = arg;
         }
 
-        string full = Path.GetFullPath(target);
+        // Against cwd, not the process's directory: "\" is the root of cwd's drive.
+        string full = Path.GetFullPath(target, cwd);
         string root = Path.GetPathRoot(full) ?? string.Empty;
         return full.Length > root.Length ? full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) : full;
     }
