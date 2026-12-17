@@ -480,3 +480,144 @@ fn key_release_events_are_ignored() {
     }));
     assert!(ui.app.modals.is_empty());
 }
+
+// ---- features that match the C# version ------------------------------------------------------
+
+fn many_files(n: usize) -> (tempfile::TempDir, tempfile::TempDir) {
+    let (l, r) = dirs();
+    for i in 0..n {
+        fs::write(l.path().join(format!("file{i:03}.txt")), "x").unwrap();
+    }
+    (l, r)
+}
+
+#[test]
+fn left_and_right_page_through_the_panel_when_nothing_is_typed() {
+    let (l, r) = many_files(80);
+    let mut ui = Ui::new(l.path(), r.path());
+    assert_eq!(ui.app.active_panel().cursor(), 0);
+    ui.key(KeyCode::Right);
+    let page = ui.app.active_panel().cursor();
+    assert!(page > 10, "Right moves a page down, got {page}");
+    ui.key(KeyCode::Left);
+    assert_eq!(ui.app.active_panel().cursor(), 0);
+
+    // While a command is typed, the arrows move in the command line instead.
+    ui.type_text("ab");
+    ui.key(KeyCode::Left);
+    ui.type_text("X");
+    assert_eq!(ui.app.command.text(), "aXb");
+    assert_eq!(ui.app.active_panel().cursor(), 0);
+}
+
+#[test]
+fn viewer_backspace_pages_up_home_goes_to_the_start_and_the_wheel_scrolls() {
+    let (l, r) = dirs();
+    let text: String = (1..=200).map(|i| format!("line {i:03} {}\n", "x".repeat(150))).collect();
+    fs::write(l.path().join("long.txt"), text).unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("long.txt");
+    ui.f(3);
+    ui.key(KeyCode::Char(' '));
+    ui.key(KeyCode::Char(' '));
+    assert!(!ui.screen().contains("line 001"));
+    ui.key(KeyCode::Backspace);
+    ui.key(KeyCode::Backspace);
+    assert!(ui.screen().contains("line 001"), "Backspace pages back up");
+
+    ui.key(KeyCode::Right);
+    assert!(!ui.screen().contains("line 001"), "scrolled sideways");
+    ui.key(KeyCode::End);
+    ui.key(KeyCode::Home);
+    assert!(ui.screen().contains("line 001"), "Home: first line, first column");
+
+    let wheel = |kind| {
+        ratatui::crossterm::event::Event::Mouse(ratatui::crossterm::event::MouseEvent {
+            kind,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    ui.app.handle_event(wheel(ratatui::crossterm::event::MouseEventKind::ScrollDown));
+    let s = ui.screen();
+    assert!(!s.contains("line 001") && s.contains("line 004"), "the wheel scrolls three lines");
+    ui.app.handle_event(wheel(ratatui::crossterm::event::MouseEventKind::ScrollUp));
+    assert!(ui.screen().contains("line 001"));
+}
+
+#[test]
+fn narrow_panels_show_names_only() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    assert!(ui.screen().contains("Modify time"));
+    ui.term.backend_mut().resize(56, 20);
+    ui.term.resize(ratatui::layout::Rect::new(0, 0, 56, 20)).unwrap();
+    let s = ui.screen();
+    assert!(!s.contains("Modify time") && !s.contains("<DIR>"), "{s}");
+    assert!(s.contains("readme.txt") && s.contains("/docs"));
+}
+
+#[test]
+fn progress_shows_preparing_elapsed_time_and_stopping() {
+    use daycommander::app::{JobKind, RunningJob};
+    use daycommander::ops::{Job, JobOutcome, OpResult};
+    use std::sync::atomic::Ordering;
+
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    let job = Job::spawn("Copy", None, |progress, cancel| {
+        progress.set_totals(3, 3000);
+        while !cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        JobOutcome::Transfer(OpResult { cancelled: true, ..OpResult::default() })
+    });
+    ui.app.job = Some(RunningJob { job, kind: JobKind::Transfer { is_move: false } });
+    ui.app.modals.push(Modal::Progress);
+    ui.wait_for_text("of 2.9 KB");
+    let s = ui.screen();
+    assert!(s.contains("Preparing..."), "{s}");
+    assert!(s.contains("Files 0/3"));
+    assert!(s.contains("elapsed 0:0"));
+    assert!(s.contains("Cancel"));
+
+    // Esc asks the job to stop; the button says so until it has.
+    let cancel = ui.app.job.as_ref().unwrap().job.cancel.clone();
+    ui.app.handle_event(ratatui::crossterm::event::Event::Key(ratatui::crossterm::event::KeyEvent::new(
+        KeyCode::Esc,
+        KeyModifiers::NONE,
+    )));
+    assert!(cancel.load(Ordering::Relaxed));
+    ui.draw();
+    assert!(daycommander::ui::buffer_text(ui.term.backend().buffer()).contains("Stopping..."));
+    ui.wait_idle();
+    assert!(ui.screen().contains("Stopped"));
+}
+
+#[test]
+fn drive_list_shows_free_space() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.alt_f(1);
+    let Some(Modal::Choose { items, .. }) = ui.app.modals.last() else { panic!("no drive list") };
+    assert!(items.iter().any(|i| i.contains(" free")), "{items:?}");
+    if cfg!(windows) {
+        // "C:\  <label or Fixed>, 57G free"
+        assert!(items.iter().any(|i| i.contains(", ") && i.contains(" free")), "{items:?}");
+    }
+}
+
+#[test]
+fn find_results_show_paths_relative_to_the_start_directory() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.alt_f(7);
+    ui.type_text("guide.md");
+    ui.enter();
+    ui.wait_until("the search", |ui| ui.screen().contains("Finished"));
+    let s = ui.screen();
+    let sep = std::path::MAIN_SEPARATOR;
+    assert!(s.contains(&format!(" docs{sep}guide.md")), "{s}");
+    assert!(!s.contains(&l.path().join("docs").join("guide.md").display().to_string()));
+}

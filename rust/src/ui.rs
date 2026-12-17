@@ -64,6 +64,16 @@ fn put_hot(buf: &mut Buffer, x: u16, y: u16, label: &str, normal: Style, hot: St
     col - x
 }
 
+/// "1:05" or "1:02:05", like the C# progress dialog.
+fn duration(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 fn plain(label: &str) -> String {
     label.replacen('&', "", 1)
 }
@@ -222,7 +232,9 @@ impl App {
         fill(buf, r, base);
         frame_box(buf, r, frame, SINGLE);
         let inner = (r.width as usize).saturating_sub(2);
-        let name_w = inner.saturating_sub(SIZE_W + TIME_W + 2).max(4);
+        // A narrow panel (like the C# version) shows names only.
+        let narrow = inner < 30;
+        let name_w = if narrow { inner } else { inner.saturating_sub(SIZE_W + TIME_W + 2).max(4) };
         let x_size = r.x + 1 + name_w as u16;
         let x_time = x_size + 1 + SIZE_W as u16;
 
@@ -248,11 +260,13 @@ impl App {
 
         // Column headers and separators.
         put(buf, r.x + 1, r.y + 1, &center("Name", name_w), header);
-        put(buf, x_size + 1, r.y + 1, &center("Size", SIZE_W), header);
-        put(buf, x_time + 1, r.y + 1, &center("Modify time", TIME_W), header);
-        for y in r.y + 1..r.y + 2 + rows as u16 {
-            put(buf, x_size, y, "│", frame);
-            put(buf, x_time, y, "│", frame);
+        if !narrow {
+            put(buf, x_size + 1, r.y + 1, &center("Size", SIZE_W), header);
+            put(buf, x_time + 1, r.y + 1, &center("Modify time", TIME_W), header);
+            for y in r.y + 1..r.y + 2 + rows as u16 {
+                put(buf, x_size, y, "│", frame);
+                put(buf, x_time, y, "│", frame);
+            }
         }
 
         for (row, entry) in panel.entries().iter().skip(panel.top).take(rows).enumerate() {
@@ -296,6 +310,9 @@ impl App {
                 format_size(entry.size)
             };
             put(buf, r.x + 1, y, &fit(&name, name_w), style);
+            if narrow {
+                continue;
+            }
             put(buf, x_size, y, if at_cursor { " " } else { "│" }, if at_cursor { style } else { frame });
             put(buf, x_size + 1, y, &right(&size, SIZE_W), style);
             put(buf, x_time, y, if at_cursor { " " } else { "│" }, if at_cursor { style } else { frame });
@@ -552,7 +569,8 @@ impl App {
         let bar = self.skin.get("dialogFocus");
         let inner = dialog(buf, screen, 64, 10, &running.job.title, style);
         let w = inner.width as usize;
-        put(buf, inner.x, inner.y, &fit(&snap.current, w), style);
+        let current = if snap.current.is_empty() { "Preparing..." } else { snap.current.as_str() };
+        put(buf, inner.x, inner.y, &fit(current, w), style);
         let draw_bar = |buf: &mut Buffer, y: u16, fraction: f64| {
             let bw = w.saturating_sub(6);
             let filled = ((bw as f64) * fraction).round() as usize;
@@ -562,28 +580,30 @@ impl App {
         };
         draw_bar(buf, inner.y + 1, snap.file_fraction);
         draw_bar(buf, inner.y + 3, snap.total_fraction);
-        let speed = if snap.bytes_per_second > 0.0 {
-            format!("{}/s", format_bytes(snap.bytes_per_second as u64))
-        } else {
-            String::new()
-        };
-        let eta =
-            snap.remaining.map(|d| format!("ETA {}:{:02}", d.as_secs() / 60, d.as_secs() % 60)).unwrap_or_default();
-        put(
-            buf,
-            inner.x,
-            inner.y + 4,
-            &format!(
-                "Files {}/{}   {}/{}",
+        let percent = (snap.total_fraction * 100.0).round() as u32;
+        // Jobs without bytes (directory sizes, delete) show only the file count.
+        let counts = if snap.total_bytes > 0 {
+            format!(
+                "Files {}/{}   {} of {}   {percent}%",
                 snap.done_files,
                 snap.total_files,
                 format_bytes(snap.done_bytes),
                 format_bytes(snap.total_bytes)
-            ),
-            style,
-        );
-        put(buf, inner.x, inner.y + 5, &format!("{speed}   {eta}"), style);
-        buttons(buf, inner, inner.y + 7, &["&Cancel"], Some(0), self);
+            )
+        } else {
+            format!("Files {}/{}   {percent}%", snap.done_files, snap.total_files)
+        };
+        put(buf, inner.x, inner.y + 4, &fit(&counts, w), style);
+        let elapsed = duration(snap.elapsed);
+        let timing = if snap.bytes_per_second > 0.0 {
+            let left = snap.remaining.map(duration).unwrap_or_else(|| "-".into());
+            format!("{}/s   elapsed {elapsed}   left {left}", format_bytes(snap.bytes_per_second as u64))
+        } else {
+            format!("elapsed {elapsed}")
+        };
+        put(buf, inner.x, inner.y + 5, &fit(&timing, w), style);
+        let stopping = running.job.cancel.load(std::sync::atomic::Ordering::Relaxed);
+        buttons(buf, inner, inner.y + 7, &[if stopping { "Stopping..." } else { "&Cancel" }], Some(0), self);
     }
 
     fn draw_results(&self, buf: &mut Buffer, screen: Rect, r: &crate::app::FindResults) {
@@ -595,7 +615,9 @@ impl App {
         let rows = inner.height.saturating_sub(4) as usize;
         let first = r.selected.saturating_sub(rows.saturating_sub(1));
         for (row, (i, hit)) in r.hits.iter().enumerate().skip(first).take(rows).enumerate() {
-            let mut text = hit.path.display().to_string();
+            // Paths relative to the start directory, as in the C# version.
+            let shown = hit.path.strip_prefix(&r.options.start).ok().filter(|p| !p.as_os_str().is_empty());
+            let mut text = shown.unwrap_or(&hit.path).display().to_string();
             if hit.is_dir {
                 text.push(std::path::MAIN_SEPARATOR);
             }

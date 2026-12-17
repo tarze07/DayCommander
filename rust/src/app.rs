@@ -505,6 +505,9 @@ impl App {
             KeyCode::PageDown if ctrl => self.activate_current(),
             KeyCode::PageUp => self.active_mut().move_cursor(-page),
             KeyCode::PageDown => self.active_mut().move_cursor(page),
+            // Left/Right page through the panel; while a command is typed they move in it.
+            KeyCode::Left if self.command.is_empty() => self.active_mut().move_cursor(-page),
+            KeyCode::Right if self.command.is_empty() => self.active_mut().move_cursor(page),
             KeyCode::Home if self.command.is_empty() => self.active_mut().set_cursor(0),
             KeyCode::End if self.command.is_empty() => {
                 let last = self.active_panel().entries().len();
@@ -568,6 +571,14 @@ impl App {
     }
 
     fn handle_mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
+        if let Some(Modal::Viewer(v)) = self.modals.last_mut() {
+            match kind {
+                MouseEventKind::ScrollDown => v.scroll(3),
+                MouseEventKind::ScrollUp => v.scroll(-3),
+                _ => {}
+            }
+            return;
+        }
         if !self.modals.is_empty() {
             return;
         }
@@ -895,7 +906,15 @@ impl App {
 
     fn choose_drive(&mut self, p: usize) {
         let drives = crate::platform::drives();
-        let items = drives.iter().map(|d| d.display().to_string()).collect();
+        let width = drives.iter().map(|d| d.display().to_string().chars().count()).max().unwrap_or(0);
+        let items = drives
+            .iter()
+            .map(|d| {
+                let desc = crate::platform::drive_description(d);
+                let path = d.display().to_string();
+                if desc.is_empty() { path } else { format!("{path:<width$}  {desc}") }
+            })
+            .collect();
         let current = drives.iter().position(|d| self.panels[p].path().starts_with(d)).unwrap_or(0);
         self.modals.push(Modal::Choose {
             title: "Drive".into(),
@@ -957,6 +976,7 @@ impl App {
              Tab            switch panel\n\
              Enter          open directory / file (or run command line)\n\
              Backspace      parent directory\n\
+             Left / Right   page up / page down (when nothing is typed)\n\
              Insert         select / unselect file\n\
              +  \\  *        select by mask / unselect / invert\n\
              F3 / F4        view / edit\n\

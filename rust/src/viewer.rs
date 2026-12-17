@@ -73,6 +73,12 @@ impl Viewer {
         format!("{start:08X}  {hex:<49} {text}")
     }
 
+    /// Mouse wheel: three lines at a time.
+    pub fn scroll(&mut self, delta: isize) {
+        let max_top = self.line_count().saturating_sub(self.page.max(1));
+        self.top = self.top.saturating_add_signed(delta).min(max_top);
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> ViewerAction {
         let max_top = self.line_count().saturating_sub(self.page.max(1));
         match key.code {
@@ -85,8 +91,11 @@ impl Viewer {
             KeyCode::Down | KeyCode::Enter => self.top = (self.top + 1).min(max_top),
             KeyCode::Up => self.top = self.top.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char(' ') => self.top = (self.top + self.page).min(max_top),
-            KeyCode::PageUp | KeyCode::Char('b') => self.top = self.top.saturating_sub(self.page),
-            KeyCode::Home => self.top = 0,
+            KeyCode::PageUp | KeyCode::Backspace | KeyCode::Char('b') => self.top = self.top.saturating_sub(self.page),
+            KeyCode::Home => {
+                self.top = 0;
+                self.left = 0;
+            }
             KeyCode::End => self.top = max_top,
             KeyCode::Right => self.left += 8,
             KeyCode::Left => self.left = self.left.saturating_sub(8),
