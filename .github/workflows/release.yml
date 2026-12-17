@@ -35,7 +35,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            version="${INPUT_VERSION#v}"
+            # Accept " v0.3.0 ", "V0.3.0" and "0.3.0".
+            version="$(echo "$INPUT_VERSION" | tr -d '[:space:]')"
+            version="${version#[vV]}"
             if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
               echo "::error::Version must look like 1.2.3 or 1.2.3-beta.1, got '$INPUT_VERSION'"
               exit 1
@@ -79,19 +81,9 @@ jobs:
           echo "$out"
           test "$out" = "DayCommander (Rust) ${{ steps.version.outputs.version }}"
 
-      - name: Package
+      - name: Package (one ZIP per version, checked with Expand-Archive)
         shell: pwsh
-        run: |
-          $name = "DayCommander-${{ steps.version.outputs.tag }}-win-x64"
-          New-Item -ItemType Directory $name | Out-Null
-          Copy-Item publish/DayCommander.exe, README.md $name
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
-          Copy-Item publish/DayCommander.exe "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe"
-          Copy-Item rust/target/release/daycommander-rs.exe "DayCommander-rs-${{ steps.version.outputs.tag }}-win-x64.exe"
-          Get-FileHash "$name.zip", "DayCommander-${{ steps.version.outputs.tag }}-win-x64.exe", "DayCommander-rs-${{ steps.version.outputs.tag }}-win-x64.exe" -Algorithm SHA256 |
-            ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
-            Set-Content SHA256SUMS.txt
-          Get-Content SHA256SUMS.txt
+        run: ./scripts/package.ps1 -Version "${{ steps.version.outputs.version }}"
 
       - name: Create release
         shell: bash
@@ -105,7 +97,6 @@ jobs:
           gh release create "$TAG" --target "$GITHUB_SHA" \
             --title "DayCommander ${{ steps.version.outputs.version }}" \
             "${args[@]}" \
-            "DayCommander-${TAG}-win-x64.zip" \
-            "DayCommander-${TAG}-win-x64.exe" \
-            "DayCommander-rs-${TAG}-win-x64.exe" \
-            SHA256SUMS.txt
+            "dist/DayCommander-${TAG}-win-x64.zip" \
+            "dist/DayCommander-rs-${TAG}-win-x64.zip" \
+            dist/SHA256SUMS.txt
