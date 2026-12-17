@@ -1,4 +1,4 @@
-using DayCommander.Core;
+﻿using DayCommander.Core;
 using Terminal.Gui.App;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
@@ -40,7 +40,7 @@ internal static class Dialogs
         MessageBox.Query(app, title, message, "_OK");
 
     /// <summary>Shows a list of choices; returns the chosen index or null.</summary>
-    public static int? Choose(IApplication app, string title, IReadOnlyList<string> items)
+    public static int? Choose(IApplication app, string title, IReadOnlyList<string> items, int selected = 0)
     {
         if (items.Count == 0)
         {
@@ -53,7 +53,7 @@ internal static class Dialogs
         using Dialog dialog = new() { Title = title, Width = width, Height = height + 2 };
         ListView list = new() { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
         list.SetSource(new System.Collections.ObjectModel.ObservableCollection<string>(items));
-        list.SelectedItem = 0; // a new ListView starts with no row selected
+        list.SelectedItem = Math.Clamp(selected, 0, items.Count - 1); // a new ListView starts with no row selected
 
         dialog.Add(list);
         dialog.AddButton(new Button { Title = "_Cancel" });

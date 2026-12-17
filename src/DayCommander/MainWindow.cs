@@ -8,6 +8,12 @@ using Terminal.Gui.Views;
 
 namespace DayCommander;
 
+/// <summary>
+/// What the window stopped for, besides quitting: the console (Ctrl+O), or a typed command to run
+/// there. <see cref="Command"/> is null for the console alone.
+/// </summary>
+internal sealed record ConsoleRequest(string Directory, string? Command);
+
 /// <summary>Menu bar, two file panels, a command line and the function key bar.</summary>
 internal sealed partial class MainWindow : Runnable
 {
@@ -18,18 +24,29 @@ internal sealed partial class MainWindow : Runnable
 
     private readonly SettingsStore _store;
     private readonly AppSettings _settings;
+    private readonly CommandHistory _history;
 
     public MainWindow(SettingsStore store, AppSettings settings, string leftPath, string rightPath)
+        : this(store, settings, CreatePanel(leftPath, settings.Left), CreatePanel(rightPath, settings.Right), CommandHistory.Load(store.HistoryFile))
+    {
+    }
+
+    /// <summary>
+    /// A window over panels that already exist: after the Ctrl+O console the window is made again,
+    /// and the panels keep their directories, cursors, selections and sort orders.
+    /// </summary>
+    public MainWindow(SettingsStore store, AppSettings settings, PanelState left, PanelState right, CommandHistory history, bool rightActive = false)
     {
         _store = store;
         _settings = settings;
+        _history = history;
         Theme.Apply(Skins.Find(settings.Skin, store.SkinsDirectory));
 
         Width = Dim.Fill();
         Height = Dim.Fill();
 
-        _left = new FilePanelView(CreatePanel(leftPath, settings.Left)) { X = 0, Y = 1, Width = Dim.Percent(50), Height = Dim.Fill(2) };
-        _right = new FilePanelView(CreatePanel(rightPath, settings.Right)) { X = Pos.Right(_left), Y = 1, Width = Dim.Fill(), Height = Dim.Fill(2) };
+        _left = new FilePanelView(left) { X = 0, Y = 1, Width = Dim.Percent(50), Height = Dim.Fill(2) };
+        _right = new FilePanelView(right) { X = Pos.Right(_left), Y = 1, Width = Dim.Fill(), Height = Dim.Fill(2) };
         _commandLine = new CommandLineView { X = 0, Y = Pos.AnchorEnd(2), Width = Dim.Fill() };
         KeyBarView keyBar = new() { X = 0, Y = Pos.AnchorEnd(1), Width = Dim.Fill() };
 
@@ -39,16 +56,49 @@ internal sealed partial class MainWindow : Runnable
         _left.HasFocusChanged += (_, e) => OnPanelFocusChanged(_left, e.NewValue);
         _right.HasFocusChanged += (_, e) => OnPanelFocusChanged(_right, e.NewValue);
         // The prompt shows the active panel's directory, so follow every directory change.
-        _left.State.DirectoryChanged += (_, _) => UpdatePrompt();
-        _right.State.DirectoryChanged += (_, _) => UpdatePrompt();
+        _left.State.DirectoryChanged += OnDirectoryChanged;
+        _right.State.DirectoryChanged += OnDirectoryChanged;
         keyBar.FunctionKeyClicked += (_, n) => HandleFunctionKey(n);
 
         _menuBar = BuildMenuBar();
 
         Add(_menuBar, _left, _right, _commandLine, keyBar);
-        _left.SetFocus();
+        if (rightActive)
+        {
+            _activePanel = _right;
+            _right.SetFocus();
+        }
+        else
+        {
+            _left.SetFocus();
+        }
+
         UpdatePrompt();
     }
+
+    /// <summary>Set when the window stopped for the console rather than to quit.</summary>
+    public ConsoleRequest? Request { get; private set; }
+
+    /// <summary>True when the right panel is the active one.</summary>
+    public bool RightActive => Active == _right;
+
+    internal CommandHistory History => _history;
+
+    internal string CommandText => _commandLine.Command;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            // The panel states outlive this window when it is made again after the console.
+            _left.State.DirectoryChanged -= OnDirectoryChanged;
+            _right.State.DirectoryChanged -= OnDirectoryChanged;
+        }
+
+        base.Dispose(disposing);
+    }
+
+    private void OnDirectoryChanged(object? sender, EventArgs e) => UpdatePrompt();
 
     private FilePanelView _activePanel = null!;
 
@@ -98,6 +148,40 @@ internal sealed partial class MainWindow : Runnable
         if (key == Key.Esc)
         {
             _commandLine.Command = string.Empty;
+            _history.Reset();
+            return true;
+        }
+
+        if (key == Key.O.WithCtrl)
+        {
+            // Hide the panels: the console with the output of the commands, as in mc.
+            StopForConsole(new ConsoleRequest(Active.State.CurrentPath, null));
+            return true;
+        }
+
+        if (key == Key.P.WithAlt)
+        {
+            if (_history.Older(_commandLine.Command) is { } older)
+            {
+                _commandLine.Command = older;
+            }
+
+            return true;
+        }
+
+        if (key == Key.N.WithAlt)
+        {
+            if (_history.Newer() is { } newer)
+            {
+                _commandLine.Command = newer;
+            }
+
+            return true;
+        }
+
+        if (key == Key.H.WithAlt)
+        {
+            ShowHistory();
             return true;
         }
 
@@ -195,6 +279,13 @@ internal sealed partial class MainWindow : Runnable
 
     private void OnPanelFocusChanged(FilePanelView panel, bool hasFocus)
     {
+        if (Request is not null)
+        {
+            // Stopped for the console: keep the active side for the window made afterwards,
+            // whatever focus does while this one closes.
+            return;
+        }
+
         if (hasFocus && _activePanel != panel)
         {
             FilePanelView previous = _activePanel;
@@ -284,13 +375,19 @@ internal sealed partial class MainWindow : Runnable
         string command = _commandLine.Command.Trim();
         _commandLine.Command = string.Empty;
         PanelState state = Active.State;
+        if (command.Length == 0)
+        {
+            return;
+        }
+
+        if (_history.Push(command) is { } error)
+        {
+            Dialogs.Error(App!, "History", $"Cannot save the command history:\n{error}");
+        }
 
         // Built-in "cd" so the panel follows, like in mc.
-        if (command.Equals("cd", StringComparison.OrdinalIgnoreCase) || command.StartsWith("cd ", StringComparison.OrdinalIgnoreCase))
+        if (ShellCommand.CdTarget(command, state.CurrentPath) is { } target)
         {
-            string arg = command.Length > 2 ? command[3..].Trim().Trim('"') : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            arg = arg == "~" ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : arg;
-            string target = Path.GetFullPath(Path.Combine(state.CurrentPath, arg));
             if (!state.ChangeDirectory(target))
             {
                 Dialogs.Error(App!, "cd", state.LastError ?? "Cannot change directory.");
@@ -300,10 +397,31 @@ internal sealed partial class MainWindow : Runnable
             return;
         }
 
-        string output = ShellRunner.RunCaptured(command, state.CurrentPath);
-        App!.Run(ViewerWindow.FromText($"$ {command}", output));
-        Active.Reload();
-        Passive.Reload();
+        // The command runs in the console, where Ctrl+O shows its output later, as in mc.
+        StopForConsole(new ConsoleRequest(state.CurrentPath, command));
+    }
+
+    private void StopForConsole(ConsoleRequest request)
+    {
+        Request = request;
+        App!.RequestStop(this);
+    }
+
+    private void ShowHistory()
+    {
+        if (_history.Items.Count == 0)
+        {
+            Dialogs.Info(App!, "Command history", "No commands yet.");
+            return;
+        }
+
+        // Newest at the bottom, as typed; the cursor starts there.
+        IReadOnlyList<string> items = _history.Items;
+        if (Dialogs.Choose(App!, "Command history", items, selected: items.Count - 1) is { } i)
+        {
+            _commandLine.Command = items[i];
+            _history.Reset();
+        }
     }
 
     private void ViewCurrent()
@@ -489,6 +607,8 @@ internal sealed partial class MainWindow : Runnable
         sb.AppendLine("Alt+F7         find file (name mask, content, regex)");
         sb.AppendLine("Ctrl+R         refresh    Ctrl+U  swap panels");
         sb.AppendLine("Ctrl+Enter     put file name on the command line");
+        sb.AppendLine("Ctrl+O         hide the panels: the console with command output");
+        sb.AppendLine("Alt+P / Alt+N  previous / next command,  Alt+H  history");
         sb.AppendLine();
         sb.AppendLine("Menu Left/Right: sort order, filter, hidden files, drive, rescan");
         sb.AppendLine("Menu Command:    find file, swap panels, compare directories, directory sizes");
@@ -496,6 +616,8 @@ internal sealed partial class MainWindow : Runnable
         sb.AppendLine($"Settings file:   {_store.FilePath}");
         sb.AppendLine();
         sb.AppendLine("Typing goes to the command line; 'cd <dir>' changes the panel directory.");
+        sb.AppendLine("Commands typed below the panels run in the console; Ctrl+O shows their output.");
+        sb.AppendLine($"Command history: {_store.HistoryFile}");
         App!.Run(ViewerWindow.FromText("Help", sb.ToString()));
     }
 

@@ -69,9 +69,18 @@ Gotowe wydania są w zakładce **Releases**.
 | `Alt+F7` | wyszukiwanie plików |
 | `Ctrl+R` / `Ctrl+U` | odśwież / zamień panele |
 | `Ctrl+Enter` | wstaw nazwę pliku do wiersza poleceń |
+| `Ctrl+O` | schowaj panele – konsola z wynikami poleceń (jak w mc); `Ctrl+O` lub `exit` przywraca panele |
+| `Alt+P` / `Alt+N` | poprzednie / następne polecenie z historii |
+| `Alt+H` | lista historii poleceń (wybrane trafia do wiersza poleceń) |
 
 Wpisywany tekst trafia do wiersza poleceń pod panelami. Polecenie jest wykonywane przez `cmd.exe`
-(na Linuksie `/bin/sh`), a jego wynik pokazuje się w podglądzie. `cd <katalog>` zmienia katalog panelu.
+(na Linuksie `/bin/sh`) w zwykłej konsoli, jak w mc: panele chowają się na czas polecenia i wracają
+od razu po jego zakończeniu, a jego wynik widać po **Ctrl+O**. Działają też programy interaktywne.
+`cd <katalog>` (także `cd ..`, `cd \`, `cd /d D:\x`, samo `D:`) zmienia katalog panelu.
+
+W konsoli **Ctrl+O** można wpisywać kolejne polecenia, a `cd` zmienia katalog; **↑** / **↓** przegląda historię,
+`Esc` czyści wiersz. Po powrocie (**Ctrl+O** lub `exit`) aktywny panel przechodzi do katalogu ustawionego w konsoli.
+Historia poleceń (do 200) jest zapisywana w pliku `history.txt` obok `settings.json`.
 
 ## Menu (F9)
 
@@ -237,13 +246,7 @@ Na Windows `cargo build --release` daje jeden plik `target\release\daycommander-
 Różnice względem wersji C#:
 
 - ustawienia są w osobnym pliku `settings-rs.json` (obok `settings.json`), więc obie wersje mogą działać jednocześnie;
-- polecenie z linii poleceń uruchamia się w zwykłej konsoli, a panele wracają od razu po jego zakończeniu (jak w mc);
-- **Ctrl+O** chowa panele i pokazuje konsolę z wynikami wcześniejszych poleceń oraz znakiem zachęty.
-  Można tam wpisywać kolejne polecenia, a `cd` zmienia katalog. **Ctrl+O** lub `exit` przywraca panele,
-  a aktywny panel przechodzi do katalogu ustawionego w konsoli;
-- **historia poleceń** jest zapisywana w pliku `history-rs.txt` obok ustawień (do 200 poleceń).
-  Pod panelami: **Alt+P** / **Alt+N** wybiera poprzednie / następne polecenie, a **Alt+H** pokazuje listę.
-  W konsoli Ctrl+O historię przegląda się strzałkami **↑** / **↓**;
+- **historia poleceń** jest w osobnym pliku `history-rs.txt` (Ctrl+O, Alt+P / Alt+N / Alt+H działają tak samo jak w wersji C#);
 - obsługa myszy: klik w menu, w pasek klawiszy i w pliki, dwuklik, kółko.
 
 Struktura: `src/app.rs` (stan i klawisze), `src/ui.rs` (rysowanie), `src/ops.rs` (kopiowanie,
@@ -252,5 +255,4 @@ Testy w `tests/ui.rs` sterują całym programem na wirtualnym terminalu (`TestBa
 
 ## Ograniczenia obecnej wersji
 
-- Wiersz poleceń tylko przechwytuje wynik – programy interaktywne (np. `python` bez argumentów) nie działają.
 - Brak: wbudowanego edytora, menu użytkownika `F2`, pokazywania wyników wyszukiwania w panelu (*panelize*), archiwów, FTP/SFTP, konfiguracji kolorów i układu.
