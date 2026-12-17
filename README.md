@@ -8,9 +8,13 @@ Działa też na Linuksie i macOS, ale głównym celem jest Windows (Windows Term
 
 ## Pobranie
 
-Gotowy `DayCommander-vX.Y.Z-win-x64.exe` jest w zakładce **Releases** na GitHubie.
-To jeden plik, który działa bez instalacji i bez .NET.
-Obok jest `DayCommander-rs-vX.Y.Z-win-x64.exe`: ta sama aplikacja napisana w Rust (patrz [Wersja w Rust](#wersja-w-rust--ratatui)), plik ma ok. 2,5 MB.
+W zakładce **Releases** na GitHubie są dwie paczki ZIP:
+
+- `DayCommander-vX.Y.Z-win-x64.zip`: wersja w C#, `DayCommander.exe` plus README. Exe działa bez instalacji i bez .NET.
+- `DayCommander-rs-vX.Y.Z-win-x64.zip`: ta sama aplikacja napisana w Rust (patrz [Wersja w Rust](#wersja-w-rust--ratatui)), `DayCommander-rs.exe` ma ok. 2,5 MB.
+
+Rozpakuj ZIP (prawy przycisk → **Wyodrębnij wszystkie...**) i uruchom exe z rozpakowanego katalogu.
+Sumy kontrolne są w `SHA256SUMS.txt`.
 
 ## Uruchomienie
 
@@ -24,7 +28,7 @@ Samodzielny plik `.exe` dla Windows (nie wymaga zainstalowanego .NET):
 dotnet publish src/DayCommander -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
 ```
 
-Gotowy `DayCommander.exe` buduje też CI (GitHub Actions, artefakt `DayCommander-win-x64`).
+CI (GitHub Actions) buduje też obie paczki ZIP tak samo jak wydanie: artefakty `DayCommander-win-x64` i `DayCommander-rs-win-x64`.
 
 ### Nowe wydanie
 
@@ -41,8 +45,9 @@ git tag v0.3.0 origin/main
 git push origin v0.3.0
 ```
 
-Workflow `release` buduje exe na Windowsie z podaną wersją i uruchamia wszystkie testy.
-Buduje też wersję Rust i publikuje wydanie z plikami `.exe` (C# i Rust), `.zip` i `SHA256SUMS.txt`.
+Workflow `release` buduje na Windowsie obie wersje (C# i Rust) z podaną wersją i uruchamia wszystkie testy.
+Skrypt `scripts/package.ps1` pakuje każde exe do osobnego ZIP-a, rozpakowuje go poleceniem Windows `Expand-Archive`
+i sprawdza `--version` rozpakowanego exe. Potem workflow publikuje wydanie z dwoma plikami `.zip` i `SHA256SUMS.txt`.
 Gotowe wydania są w zakładce **Releases**.
 
 ## Klawisze
@@ -210,7 +215,7 @@ a potem sprawdzają tekst na ekranie i pliki na dysku. GitHub Actions uruchamia 
 
 Te testy nie sprawdzają prawdziwej konsoli Windows. Kolorów, obsługi klawiszy w Windows
 Terminal / conhost i uruchamiania Notatnika (F4) trzeba więc sprawdzić ręcznie na pliku
-`DayCommander.exe` z artefaktu `DayCommander-win-x64`.
+`DayCommander.exe` z ZIP-a w artefakcie `DayCommander-win-x64`.
 
 ## Wersja w Rust + ratatui
 
