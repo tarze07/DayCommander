@@ -47,6 +47,8 @@ pub enum InputAction {
 #[derive(Debug)]
 pub enum ChooseAction {
     Sort(usize),
+    /// Alt+H: the chosen command goes to the command line.
+    History(Vec<String>),
     Drive(usize, Vec<PathBuf>),
     Compare,
 }
@@ -377,6 +379,8 @@ pub struct App {
     pub(crate) key_bar: Rect,
     pub(crate) menu_titles: Vec<(u16, u16)>,
     last_click: Option<(Instant, u16, u16)>,
+    /// Commands run from the command line and the Ctrl+O console.
+    pub history: crate::history::History,
 }
 
 impl App {
@@ -401,6 +405,7 @@ impl App {
             key_bar: Rect::default(),
             menu_titles: Vec::new(),
             last_click: None,
+            history: crate::history::History::load(&store.history_file()),
             store,
         };
         if let Some(problem) = app.store.load_error.clone() {
@@ -480,7 +485,10 @@ impl App {
             KeyCode::F(2) if alt => self.choose_drive(1),
             KeyCode::F(n) if !alt && !ctrl => self.function_key(n),
             KeyCode::Tab | KeyCode::BackTab => self.active = self.passive(),
-            KeyCode::Esc => self.command.clear(),
+            KeyCode::Esc => {
+                self.command.clear();
+                self.history.reset();
+            }
             KeyCode::Enter if ctrl || alt => {
                 if let Some(e) = self.active_panel().current().filter(|e| !e.is_parent) {
                     let text = format!("{} ", quote(&e.name));
@@ -514,6 +522,22 @@ impl App {
                 self.active_mut().set_cursor(last);
             }
             KeyCode::Insert => self.active_mut().toggle_current(),
+            KeyCode::Char('o') if ctrl => {
+                let cwd = self.active_panel().path().to_path_buf();
+                self.external = Some(External::Shell { cwd });
+            }
+            // Command history, as in mc: Alt+P older, Alt+N newer, Alt+H the list.
+            KeyCode::Char('p') if alt => {
+                if let Some(cmd) = self.history.older(&self.command.text()) {
+                    self.command.set(&cmd);
+                }
+            }
+            KeyCode::Char('n') if alt => {
+                if let Some(cmd) = self.history.newer() {
+                    self.command.set(&cmd);
+                }
+            }
+            KeyCode::Char('h') if alt => self.show_history(),
             KeyCode::Char('r') if ctrl => self.reload_all(),
             KeyCode::Char('u') if ctrl => self.swap_panels(),
             KeyCode::Char('h') if ctrl => self.toggle_hidden(self.active),
@@ -722,16 +746,43 @@ impl App {
             return;
         }
         let cwd = self.active_panel().path().to_path_buf();
-        if command.eq_ignore_ascii_case("cd") || command.to_lowercase().starts_with("cd ") {
-            let arg = command[2..].trim().trim_matches('"');
-            let home = crate::platform::home_dir().unwrap_or_else(|| cwd.clone());
-            let target = if arg.is_empty() || arg == "~" { home } else { cwd.join(arg) };
-            if let Err(e) = self.active_mut().change_dir(&target) {
+        if let Some(problem) = self.history.push(&command) {
+            self.error("History", &format!("Cannot save the command history:\n{problem}"));
+        }
+        if let Some(target) = crate::console::cd_target(&command, &cwd) {
+            let result = target.and_then(|dir| self.active_mut().change_dir(&dir));
+            if let Err(e) = result {
                 self.error("cd", &e);
             }
             return;
         }
         self.external = Some(External::Run { command, cwd });
+    }
+
+    /// After the Ctrl+O console: the panel follows a `cd` made there.
+    pub fn after_shell(&mut self, cwd: &Path) {
+        if cwd != self.active_panel().path()
+            && let Err(e) = self.active_mut().change_dir(cwd)
+        {
+            self.error("cd", &e);
+        }
+        self.reload_all();
+    }
+
+    fn show_history(&mut self) {
+        let items: Vec<String> = self.history.items().to_vec();
+        if items.is_empty() {
+            self.message("History", "No commands yet.");
+            return;
+        }
+        // The newest is at the bottom and chosen, as in mc.
+        let selected = items.len() - 1;
+        self.modals.push(Modal::Choose {
+            title: "Command history".into(),
+            items: items.clone(),
+            selected,
+            action: ChooseAction::History(items),
+        });
     }
 
     /// The main loop calls this after it ran an [`External`].
@@ -987,8 +1038,10 @@ impl App {
              Alt+F1/F2      drive for the left / right panel\n\
              Ctrl+R         rescan      Ctrl+U  swap panels\n\
              Ctrl+H         show / hide hidden files\n\
-             Ctrl+Enter     put the file name on the command line\n\n\
-             Commands typed below the panels run in the console.\n\
+             Ctrl+Enter     put the file name on the command line\n\
+             Ctrl+O         hide the panels: the console with command output\n\
+             Alt+P / Alt+N  previous / next command,  Alt+H  history\n\n\
+             Commands typed below the panels run in the console; Ctrl+O shows their output.\n\
              Settings: {}",
             self.store.file.display()
         );
@@ -1437,6 +1490,12 @@ impl App {
 
     fn choose_done(&mut self, action: ChooseAction, index: usize) {
         match action {
+            ChooseAction::History(items) => {
+                if let Some(cmd) = items.get(index) {
+                    self.command.set(cmd);
+                    self.history.reset();
+                }
+            }
             ChooseAction::Sort(p) => {
                 let mode = SortMode::ALL[index];
                 let panel = &mut self.panels[p];

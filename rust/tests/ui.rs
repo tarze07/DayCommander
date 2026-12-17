@@ -621,3 +621,80 @@ fn find_results_show_paths_relative_to_the_start_directory() {
     assert!(s.contains(&format!(" docs{sep}guide.md")), "{s}");
     assert!(!s.contains(&l.path().join("docs").join("guide.md").display().to_string()));
 }
+
+// ---- Ctrl+O and the command history ----------------------------------------------------------
+
+fn run_command(ui: &mut Ui, command: &str) {
+    ui.type_text(command);
+    ui.enter();
+    // The main loop would run it in the console; here we only take the request.
+    if let Some(daycommander::shell::External::Run { .. }) = ui.app.external.take() {
+        ui.app.after_external(None);
+    }
+}
+
+#[test]
+fn ctrl_o_hides_the_panels_and_the_panel_follows_a_cd_made_there() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.ctrl('o');
+    assert_eq!(ui.app.external, Some(daycommander::shell::External::Shell { cwd: l.path().to_path_buf() }));
+    ui.app.external = None;
+    // The console ended in another directory: the active panel goes there.
+    ui.app.after_shell(&l.path().join("docs"));
+    assert_eq!(ui.app.active_panel().path(), l.path().join("docs"));
+    assert!(ui.screen().contains("guide.md"));
+}
+
+#[test]
+fn alt_p_and_alt_n_browse_the_command_history() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    run_command(&mut ui, "echo one");
+    run_command(&mut ui, "echo two");
+    ui.type_text("dra");
+    ui.alt('p');
+    assert_eq!(ui.app.command.text(), "echo two");
+    assert!(ui.screen().contains("> echo two"));
+    ui.alt('p');
+    assert_eq!(ui.app.command.text(), "echo one");
+    ui.alt('n');
+    assert_eq!(ui.app.command.text(), "echo two");
+    ui.alt('n');
+    assert_eq!(ui.app.command.text(), "dra", "back to what was typed");
+}
+
+#[test]
+fn history_is_saved_and_cd_is_remembered_too() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    run_command(&mut ui, "cd docs");
+    run_command(&mut ui, "cd ..");
+    run_command(&mut ui, "echo hi");
+    assert_eq!(ui.app.active_panel().path(), l.path());
+    let saved = daycommander::history::History::load(&ui.app.store.history_file());
+    assert_eq!(saved.items(), ["cd docs", "cd ..", "echo hi"]);
+
+    // A new start reads it back.
+    let store = daycommander::settings::SettingsStore::new(ui.app.store.file.clone());
+    let again = daycommander::app::App::new(store, AppSettings::default(), l.path(), r.path());
+    assert_eq!(again.history.items(), ["cd docs", "cd ..", "echo hi"]);
+}
+
+#[test]
+fn alt_h_lists_the_history_and_puts_the_choice_on_the_command_line() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.alt('h');
+    assert!(ui.screen().contains("No commands yet."));
+    ui.enter();
+    run_command(&mut ui, "echo one");
+    run_command(&mut ui, "echo two");
+    ui.alt('h');
+    let s = ui.screen();
+    assert!(s.contains("Command history") && s.contains("echo one") && s.contains("echo two"), "{s}");
+    ui.key(KeyCode::Up); // the newest is chosen first
+    ui.enter();
+    assert!(ui.app.modals.is_empty());
+    assert_eq!(ui.app.command.text(), "echo one");
+}

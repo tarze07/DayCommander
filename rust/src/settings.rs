@@ -86,6 +86,11 @@ impl SettingsStore {
         SettingsStore::new(crate::platform::config_dir().join("settings-rs.json"))
     }
 
+    /// The command history (one command per line), next to the settings file.
+    pub fn history_file(&self) -> PathBuf {
+        self.file.parent().unwrap_or(Path::new(".")).join("history-rs.txt")
+    }
+
     /// The user's own skins (*.json); the same directory as the C# version uses.
     pub fn skins_dir(&self) -> PathBuf {
         self.file.parent().unwrap_or(Path::new(".")).join("skins")

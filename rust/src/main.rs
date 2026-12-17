@@ -7,6 +7,8 @@ use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 
 use daycommander::app::{App, VERSION};
+use daycommander::console::{Console, ConsoleAction};
+use daycommander::format::{take_cols, width};
 use daycommander::panel::absolute;
 use daycommander::settings::SettingsStore;
 use daycommander::shell::{self, External};
@@ -86,19 +88,18 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
 }
 
 /// Runs a program in the real console, with the panels out of the way, like mc does.
-fn run_external(terminal: &mut DefaultTerminal, app: &App, external: External) -> Option<String> {
+fn run_external(terminal: &mut DefaultTerminal, app: &mut App, external: External) -> Option<String> {
     if let External::Open { path, cwd } = &external {
         return shell::open(path, cwd).err().map(|e| format!("Cannot open {}:\n{e}", path.display()));
     }
     stop();
     let problem = match &external {
         External::Run { command, cwd } => {
+            // Like mc: the command runs in the console and the panels come straight back;
+            // Ctrl+O shows its output.
             println!("{}> {command}", cwd.display());
             let result = shell::run_in_console(command, cwd);
-            print!("\nPress Enter to return to DayCommander...");
             let _ = io::stdout().flush();
-            let mut line = String::new();
-            let _ = io::stdin().read_line(&mut line);
             result.err().map(|e| format!("Cannot run the command:\n{e}"))
         }
         External::Edit { path, cwd } => match shell::edit(path, cwd, app.settings.editor.as_deref()) {
@@ -109,9 +110,80 @@ fn run_external(terminal: &mut DefaultTerminal, app: &App, external: External) -
                 shell::editor_command(app.settings.editor.as_deref())
             )),
         },
+        External::Shell { cwd } => {
+            let cwd = console(app, cwd).unwrap_or_else(|_| cwd.clone());
+            *terminal = start();
+            let _ = terminal.clear();
+            app.after_shell(&cwd);
+            return None;
+        }
         External::Open { .. } => None,
     };
     *terminal = start();
     let _ = terminal.clear();
     problem
+}
+
+/// Ctrl+O: the console with the output of earlier commands and a prompt, until Ctrl+O or
+/// `exit`. Returns the directory the user ended in (the panel follows it).
+fn console(app: &mut App, start_dir: &std::path::Path) -> io::Result<std::path::PathBuf> {
+    use ratatui::crossterm::cursor::{MoveToColumn, position};
+    use ratatui::crossterm::event::{Event, KeyEventKind};
+    use ratatui::crossterm::terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode, size};
+
+    static HINT_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mut out = io::stdout();
+    if !HINT_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        print!("\r\n[DayCommander] Panels hidden. Ctrl+O (or exit) brings them back; Up/Down: history.\r\n");
+    }
+    let mut con = Console::new(start_dir);
+    enable_raw_mode()?;
+    let result = (|| -> io::Result<()> {
+        loop {
+            // The prompt line: "dir> command", scrolled sideways when it does not fit.
+            let cols = size().map(|(c, _)| c as usize).unwrap_or(80).max(20);
+            let mut prompt = con.prompt();
+            if width(&prompt) > cols / 2 {
+                let tail: String = prompt.chars().rev().collect();
+                prompt = format!("...{}", take_cols(&tail, cols / 2 - 3).chars().rev().collect::<String>());
+            }
+            let (shown, col) = con.input.view(cols - width(&prompt) - 1);
+            execute!(out, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
+            print!("{prompt}{shown}");
+            execute!(out, MoveToColumn((width(&prompt) + col) as u16))?;
+            out.flush()?;
+
+            let Event::Key(key) = event::read()? else { continue };
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            match con.handle_key(key, &mut app.history) {
+                ConsoleAction::Keep => {}
+                ConsoleAction::NewLine => print!("\r\n"),
+                ConsoleAction::ChangeDir(Ok(_)) => print!("\r\n"),
+                ConsoleAction::ChangeDir(Err(e)) => print!("\r\n{e}\r\n"),
+                ConsoleAction::Run(command) => {
+                    print!("\r\n");
+                    out.flush()?;
+                    disable_raw_mode()?;
+                    if let Err(e) = shell::run_in_console(&command, &con.cwd) {
+                        println!("Cannot run the command: {e}");
+                    }
+                    out.flush()?;
+                    enable_raw_mode()?;
+                    // Start the next prompt on a line of its own.
+                    if position().map(|(x, _)| x > 0).unwrap_or(false) {
+                        print!("\r\n");
+                    }
+                }
+                ConsoleAction::Back => {
+                    // Leave no stale prompt behind; the next Ctrl+O draws it again here.
+                    execute!(out, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
+                    return Ok(());
+                }
+            }
+        }
+    })();
+    disable_raw_mode()?;
+    result.map(|()| con.cwd)
 }

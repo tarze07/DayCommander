@@ -237,7 +237,13 @@ Na Windows `cargo build --release` daje jeden plik `target\release\daycommander-
 Różnice względem wersji C#:
 
 - ustawienia są w osobnym pliku `settings-rs.json` (obok `settings.json`), więc obie wersje mogą działać jednocześnie;
-- program z linii poleceń uruchamia się w zwykłej konsoli, a panele wracają po naciśnięciu Enter (jak w mc);
+- polecenie z linii poleceń uruchamia się w zwykłej konsoli, a panele wracają od razu po jego zakończeniu (jak w mc);
+- **Ctrl+O** chowa panele i pokazuje konsolę z wynikami wcześniejszych poleceń oraz znakiem zachęty.
+  Można tam wpisywać kolejne polecenia, a `cd` zmienia katalog. **Ctrl+O** lub `exit` przywraca panele,
+  a aktywny panel przechodzi do katalogu ustawionego w konsoli;
+- **historia poleceń** jest zapisywana w pliku `history-rs.txt` obok ustawień (do 200 poleceń).
+  Pod panelami: **Alt+P** / **Alt+N** wybiera poprzednie / następne polecenie, a **Alt+H** pokazuje listę.
+  W konsoli Ctrl+O historię przegląda się strzałkami **↑** / **↓**;
 - obsługa myszy: klik w menu, w pasek klawiszy i w pliki, dwuklik, kółko.
 
 Struktura: `src/app.rs` (stan i klawisze), `src/ui.rs` (rysowanie), `src/ops.rs` (kopiowanie,

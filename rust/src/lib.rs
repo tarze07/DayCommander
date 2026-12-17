@@ -4,8 +4,10 @@
 
 pub mod app;
 pub mod compare;
+pub mod console;
 pub mod entry;
 pub mod format;
+pub mod history;
 pub mod ops;
 pub mod panel;
 pub mod platform;
