@@ -666,13 +666,21 @@ impl App {
         let total = v.line_count();
         let pct = ((v.top + rows).min(total) * 100).checked_div(total).unwrap_or(100) as u32;
         let mode = if v.hex { "HEX " } else { "TEXT" };
-        let header = format!(
-            " {}  {mode}  line {}/{}  {pct}%{}   F4 hex/text  F7 search  Esc close",
-            v.title,
+        let info = format!(
+            "  {mode}  line {}/{}  {pct}%{}   F4 hex/text  F7 search  Esc close",
             v.top + 1,
             total,
             if v.truncated { "  (first 32 MB)" } else { "" }
         );
+        // A long path gives way (from the left) so the mode and position stay visible.
+        let room = cols.saturating_sub(width(&info) + 1);
+        let title = if width(&v.title) <= room {
+            v.title.clone()
+        } else {
+            let tail: String = v.title.chars().rev().collect();
+            format!("...{}", take_cols(&tail, room.saturating_sub(3)).chars().rev().collect::<String>())
+        };
+        let header = format!(" {title}{info}");
         let mut cursor = None;
         {
             let buf = f.buffer_mut();
