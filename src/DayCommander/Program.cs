@@ -21,8 +21,53 @@ string right = args.Length > 1 ? args[1] : args.Length > 0 ? left : StartPath(se
 // F9 opens the pull-down menu (and closes it again), as in Midnight Commander.
 MenuBar.DefaultKey = Key.F9;
 
-using IApplication app = Application.Create().Init();
-app.Run(new MainWindow(store, settings, left, right) { StartupWarning = store.LoadError });
+var leftPanel = new PanelState(left);
+settings.Left.ApplyTo(leftPanel);
+var rightPanel = new PanelState(right);
+settings.Right.ApplyTo(rightPanel);
+CommandHistory history = CommandHistory.Load(store.HistoryFile);
+bool rightActive = false;
+string? warning = store.LoadError;
+
+// The panels come back after the console (Ctrl+O, or a typed command): Terminal.Gui is shut down
+// while the console is in use and started again, with the same panels, afterwards.
+while (true)
+{
+    ConsoleRequest? request;
+    using (IApplication app = Application.Create().Init())
+    {
+        using MainWindow window = new(store, settings, leftPanel, rightPanel, history, rightActive) { StartupWarning = warning };
+        app.Run(window);
+        request = window.Request;
+        rightActive = window.RightActive;
+    }
+
+    if (request is null)
+    {
+        break;
+    }
+
+    warning = null;
+    string directory = request.Directory;
+    if (request.Command is { } command)
+    {
+        ConsoleMode.RunCommand(command, directory);
+    }
+    else
+    {
+        directory = ConsoleMode.Run(directory, history);
+    }
+
+    // The active panel follows a "cd" made in the console; both show what the commands changed.
+    PanelState active = rightActive ? rightPanel : leftPanel;
+    if (!string.Equals(active.CurrentPath, directory, StringComparison.Ordinal))
+    {
+        active.ChangeDirectory(directory);
+    }
+
+    leftPanel.Refresh();
+    rightPanel.Refresh();
+}
 
 // The remembered directory if it is enabled and still exists, else the current directory.
 string StartPath(string? remembered) =>

@@ -64,6 +64,16 @@ fn put_hot(buf: &mut Buffer, x: u16, y: u16, label: &str, normal: Style, hot: St
     col - x
 }
 
+/// "1:05" or "1:02:05", like the C# progress dialog.
+fn duration(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 fn plain(label: &str) -> String {
     label.replacen('&', "", 1)
 }
@@ -125,9 +135,19 @@ impl App {
             return;
         }
 
-        // A full-screen viewer hides everything else.
-        if let Some(Modal::Viewer(_)) = self.modals.last() {
-            self.draw_viewer(f, screen);
+        // A full-screen viewer or editor hides the panels; dialogs opened from it show on top.
+        let full = self.modals.iter().rposition(|m| matches!(m, Modal::Viewer(_) | Modal::Editor(_)));
+        if let Some(i) = full {
+            let top = i + 1 == self.modals.len();
+            if matches!(self.modals[i], Modal::Viewer(_)) {
+                self.draw_viewer(f, screen, i, top);
+            } else {
+                self.draw_editor(f, screen, i, top);
+            }
+            let count = self.modals.len();
+            for j in i + 1..count {
+                self.draw_modal(f, screen, j, j + 1 == count);
+            }
             return;
         }
 
@@ -222,7 +242,9 @@ impl App {
         fill(buf, r, base);
         frame_box(buf, r, frame, SINGLE);
         let inner = (r.width as usize).saturating_sub(2);
-        let name_w = inner.saturating_sub(SIZE_W + TIME_W + 2).max(4);
+        // A narrow panel (like the C# version) shows names only.
+        let narrow = inner < 30;
+        let name_w = if narrow { inner } else { inner.saturating_sub(SIZE_W + TIME_W + 2).max(4) };
         let x_size = r.x + 1 + name_w as u16;
         let x_time = x_size + 1 + SIZE_W as u16;
 
@@ -248,11 +270,13 @@ impl App {
 
         // Column headers and separators.
         put(buf, r.x + 1, r.y + 1, &center("Name", name_w), header);
-        put(buf, x_size + 1, r.y + 1, &center("Size", SIZE_W), header);
-        put(buf, x_time + 1, r.y + 1, &center("Modify time", TIME_W), header);
-        for y in r.y + 1..r.y + 2 + rows as u16 {
-            put(buf, x_size, y, "│", frame);
-            put(buf, x_time, y, "│", frame);
+        if !narrow {
+            put(buf, x_size + 1, r.y + 1, &center("Size", SIZE_W), header);
+            put(buf, x_time + 1, r.y + 1, &center("Modify time", TIME_W), header);
+            for y in r.y + 1..r.y + 2 + rows as u16 {
+                put(buf, x_size, y, "│", frame);
+                put(buf, x_time, y, "│", frame);
+            }
         }
 
         for (row, entry) in panel.entries().iter().skip(panel.top).take(rows).enumerate() {
@@ -296,6 +320,9 @@ impl App {
                 format_size(entry.size)
             };
             put(buf, r.x + 1, y, &fit(&name, name_w), style);
+            if narrow {
+                continue;
+            }
             put(buf, x_size, y, if at_cursor { " " } else { "│" }, if at_cursor { style } else { frame });
             put(buf, x_size + 1, y, &right(&size, SIZE_W), style);
             put(buf, x_time, y, if at_cursor { " " } else { "│" }, if at_cursor { style } else { frame });
@@ -369,9 +396,13 @@ impl App {
     fn draw_key_bar(&self, buf: &mut Buffer, screen: Rect) {
         const LABELS: [&str; 10] =
             ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "Mkdir", "Delete", "PullDn", "Quit"];
+        self.draw_keys(buf, screen, &LABELS);
+    }
+
+    fn draw_keys(&self, buf: &mut Buffer, screen: Rect, labels: &[&str; 10]) {
         let y = screen.height - 1;
         let slot = screen.width as usize / 10;
-        for (i, label) in LABELS.iter().enumerate() {
+        for (i, label) in labels.iter().enumerate() {
             let x = (i * slot) as u16;
             let num = (i + 1).to_string();
             put(buf, x, y, &num, self.skin.get("keyNumber"));
@@ -540,7 +571,7 @@ impl App {
                     }
                 }
             }
-            Modal::Viewer(_) => {}
+            Modal::Viewer(_) | Modal::Editor(_) => {}
         }
         self.modals[index] = modal;
     }
@@ -552,7 +583,8 @@ impl App {
         let bar = self.skin.get("dialogFocus");
         let inner = dialog(buf, screen, 64, 10, &running.job.title, style);
         let w = inner.width as usize;
-        put(buf, inner.x, inner.y, &fit(&snap.current, w), style);
+        let current = if snap.current.is_empty() { "Preparing..." } else { snap.current.as_str() };
+        put(buf, inner.x, inner.y, &fit(current, w), style);
         let draw_bar = |buf: &mut Buffer, y: u16, fraction: f64| {
             let bw = w.saturating_sub(6);
             let filled = ((bw as f64) * fraction).round() as usize;
@@ -562,28 +594,30 @@ impl App {
         };
         draw_bar(buf, inner.y + 1, snap.file_fraction);
         draw_bar(buf, inner.y + 3, snap.total_fraction);
-        let speed = if snap.bytes_per_second > 0.0 {
-            format!("{}/s", format_bytes(snap.bytes_per_second as u64))
-        } else {
-            String::new()
-        };
-        let eta =
-            snap.remaining.map(|d| format!("ETA {}:{:02}", d.as_secs() / 60, d.as_secs() % 60)).unwrap_or_default();
-        put(
-            buf,
-            inner.x,
-            inner.y + 4,
-            &format!(
-                "Files {}/{}   {}/{}",
+        let percent = (snap.total_fraction * 100.0).round() as u32;
+        // Jobs without bytes (directory sizes, delete) show only the file count.
+        let counts = if snap.total_bytes > 0 {
+            format!(
+                "Files {}/{}   {} of {}   {percent}%",
                 snap.done_files,
                 snap.total_files,
                 format_bytes(snap.done_bytes),
                 format_bytes(snap.total_bytes)
-            ),
-            style,
-        );
-        put(buf, inner.x, inner.y + 5, &format!("{speed}   {eta}"), style);
-        buttons(buf, inner, inner.y + 7, &["&Cancel"], Some(0), self);
+            )
+        } else {
+            format!("Files {}/{}   {percent}%", snap.done_files, snap.total_files)
+        };
+        put(buf, inner.x, inner.y + 4, &fit(&counts, w), style);
+        let elapsed = duration(snap.elapsed);
+        let timing = if snap.bytes_per_second > 0.0 {
+            let left = snap.remaining.map(duration).unwrap_or_else(|| "-".into());
+            format!("{}/s   elapsed {elapsed}   left {left}", format_bytes(snap.bytes_per_second as u64))
+        } else {
+            format!("elapsed {elapsed}")
+        };
+        put(buf, inner.x, inner.y + 5, &fit(&timing, w), style);
+        let stopping = running.job.cancel.load(std::sync::atomic::Ordering::Relaxed);
+        buttons(buf, inner, inner.y + 7, &[if stopping { "Stopping..." } else { "&Cancel" }], Some(0), self);
     }
 
     fn draw_results(&self, buf: &mut Buffer, screen: Rect, r: &crate::app::FindResults) {
@@ -595,7 +629,9 @@ impl App {
         let rows = inner.height.saturating_sub(4) as usize;
         let first = r.selected.saturating_sub(rows.saturating_sub(1));
         for (row, (i, hit)) in r.hits.iter().enumerate().skip(first).take(rows).enumerate() {
-            let mut text = hit.path.display().to_string();
+            // Paths relative to the start directory, as in the C# version.
+            let shown = hit.path.strip_prefix(&r.options.start).ok().filter(|p| !p.as_os_str().is_empty());
+            let mut text = shown.unwrap_or(&hit.path).display().to_string();
             if hit.is_dir {
                 text.push(std::path::MAIN_SEPARATOR);
             }
@@ -618,29 +654,168 @@ impl App {
         );
     }
 
-    fn draw_viewer(&mut self, f: &mut Frame, screen: Rect) {
+    fn draw_viewer(&mut self, f: &mut Frame, screen: Rect, index: usize, top: bool) {
         let style = self.skin.get("viewer");
         let status = self.skin.get("viewerStatus");
-        let Some(Modal::Viewer(v)) = self.modals.last_mut() else { return };
+        let mark = self.skin.get("cursor");
+        let Modal::Viewer(v) = &mut self.modals[index] else { return };
         let rows = screen.height.saturating_sub(1) as usize;
+        let cols = screen.width as usize;
         v.page = rows;
-        let buf = f.buffer_mut();
-        fill(buf, screen, style);
+        v.cols = cols;
         let total = v.line_count();
         let pct = ((v.top + rows).min(total) * 100).checked_div(total).unwrap_or(100) as u32;
         let mode = if v.hex { "HEX " } else { "TEXT" };
-        let header = format!(
-            " {}  {mode}  line {}/{}  {pct}%{}   F4 hex/text  Esc close",
-            v.title,
+        let info = format!(
+            "  {mode}  line {}/{}  {pct}%{}   F4 hex/text  F7 search  Esc close",
             v.top + 1,
             total,
             if v.truncated { "  (first 32 MB)" } else { "" }
         );
-        put(buf, 0, 0, &fit(&header, screen.width as usize), status);
-        for row in 0..rows.min(total.saturating_sub(v.top)) {
-            let line = if v.hex { v.hex_row(v.top + row) } else { v.lines()[v.top + row].clone() };
-            let skip: String = line.chars().skip(if v.hex { 0 } else { v.left }).collect();
-            put(buf, 0, 1 + row as u16, &take_cols(&skip, screen.width as usize), style);
+        // A long path gives way (from the left) so the mode and position stay visible.
+        let room = cols.saturating_sub(width(&info) + 1);
+        let title = if width(&v.title) <= room {
+            v.title.clone()
+        } else {
+            let tail: String = v.title.chars().rev().collect();
+            format!("...{}", take_cols(&tail, room.saturating_sub(3)).chars().rev().collect::<String>())
+        };
+        let header = format!(" {title}{info}");
+        let mut cursor = None;
+        {
+            let buf = f.buffer_mut();
+            fill(buf, screen, style);
+            if let Some(input) = &v.prompt {
+                let label = " Search for: ";
+                let (shown, col) = input.view(cols.saturating_sub(width(label) + 1));
+                put(buf, 0, 0, &fit(&format!("{label}{shown}"), cols), status);
+                cursor = Some(Position::new((width(label) + col) as u16, 0));
+            } else if let Some(note) = &v.note {
+                put(buf, 0, 0, &fit(&format!(" {note}   (n next, N previous, F7 new search)"), cols), status);
+            } else {
+                put(buf, 0, 0, &fit(&header, cols), status);
+            }
+            for row in 0..rows.min(total.saturating_sub(v.top)) {
+                let index = v.top + row;
+                let y = 1 + row as u16;
+                let line = if v.hex { v.hex_row(index) } else { v.lines()[index].clone() };
+                let skip: String = line.chars().skip(if v.hex { 0 } else { v.left }).collect();
+                put(buf, 0, y, &take_cols(&skip, cols), style);
+                // The match, in reverse colours.
+                let Some((at, first, len)) = v.found else { continue };
+                if v.hex {
+                    for k in at.max(index * 16)..(at + len).min(index * 16 + 16) {
+                        let b = k - index * 16;
+                        let hex_x = 10 + b * 3 + usize::from(b >= 8);
+                        let text_x = 10 + 49 + 1 + b;
+                        for (x, w) in [(hex_x, 2), (text_x, 1)] {
+                            if x + w <= cols {
+                                let cell: String = line.chars().skip(x).take(w).collect();
+                                put(buf, x as u16, y, &cell, mark);
+                            }
+                        }
+                    }
+                } else if at == index && first + len > v.left {
+                    let chars: Vec<char> = line.chars().collect();
+                    let start = first.max(v.left);
+                    let x = width(&chars[v.left.min(chars.len())..start.min(chars.len())].iter().collect::<String>());
+                    let text: String = chars[start.min(chars.len())..(first + len).min(chars.len())].iter().collect();
+                    if x < cols {
+                        put(buf, x as u16, y, &take_cols(&text, cols - x), mark);
+                    }
+                }
+            }
+        }
+        if let Some(c) = cursor.filter(|_| top) {
+            f.set_cursor_position(c);
+        }
+    }
+}
+
+impl App {
+    fn draw_editor(&mut self, f: &mut Frame, screen: Rect, index: usize, top: bool) {
+        use crate::editor::{QUIT_BUTTONS, char_cols};
+        const KEYS: [&str; 10] = ["Help", "Save", "", "Replac", "", "", "Search", "DelLn", "", "Quit"];
+        let style = self.skin.get("viewer");
+        let status = self.skin.get("viewerStatus");
+        let mark = self.skin.get("cursor");
+        let rows = screen.height.saturating_sub(2) as usize;
+        let cols = screen.width as usize;
+        self.draw_keys(f.buffer_mut(), screen, &KEYS);
+        let Modal::Editor(e) = &mut self.modals[index] else { return };
+        e.page = rows;
+        e.cols = cols;
+        e.scroll_to_cursor();
+        let selection = e.selection();
+        let mut cursor = None;
+        let buf = f.buffer_mut();
+        fill(buf, Rect::new(0, 0, screen.width, screen.height - 1), style);
+
+        // Status line: the prompt, a note, or where the cursor is.
+        if let Some(p) = &e.prompt {
+            let label = format!(" {}", p.label());
+            let (shown, col) = p.input.view(cols.saturating_sub(width(&label) + 1));
+            put(buf, 0, 0, &fit(&format!("{label}{shown}"), cols), status);
+            cursor = Some(Position::new((width(&label) + col) as u16, 0));
+        } else {
+            let name = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let place = format!("Ln {}/{}  Col {}", e.row + 1, e.lines().len(), e.x_of(e.row, e.col) + 1);
+            let left = match &e.note {
+                Some(note) => format!(" {name}{}  {note}", if e.modified { " *" } else { "" }),
+                None => format!(" {}{}", e.path.display(), if e.modified { " *" } else { "" }),
+            };
+            let room = cols.saturating_sub(width(&place) + 2);
+            put(buf, 0, 0, &fit(&format!("{}  {place}", fit(&left, room)), cols), status);
+        }
+
+        // The text, tabs expanded, the selection in reverse colours.
+        for row in 0..rows {
+            let index = e.top + row;
+            if index >= e.lines().len() {
+                break;
+            }
+            let y = 1 + row as u16;
+            let mut x = 0usize;
+            for (i, c) in e.lines()[index].chars().enumerate() {
+                let w = char_cols(c, x);
+                if x + w > e.left + cols {
+                    break;
+                }
+                if x >= e.left {
+                    let selected = selection.is_some_and(|(a, b)| (index, i) >= a && (index, i) < b);
+                    let shown = if c == '\t' {
+                        " ".repeat(w)
+                    } else if c.is_control() {
+                        "?".into()
+                    } else {
+                        c.to_string()
+                    };
+                    put(buf, (x - e.left) as u16, y, &shown, if selected { mark } else { style });
+                }
+                x += w;
+            }
+            // A selected line break shows as one marked cell after the text.
+            let len = e.line_len(index);
+            if selection.is_some_and(|(a, b)| (index, len) >= a && (index, len) < b) && x >= e.left && x < e.left + cols
+            {
+                put(buf, (x - e.left) as u16, y, " ", mark);
+            }
+        }
+        if cursor.is_none() && e.ask_quit.is_none() {
+            let x = e.x_of(e.row, e.col).saturating_sub(e.left);
+            cursor = Some(Position::new(x as u16, (1 + e.row - e.top) as u16));
+        }
+        let ask = e.ask_quit;
+        let name = e.path.display().to_string();
+        if let Some(focus) = ask {
+            let dialog_style = self.skin.get("dialog");
+            let inner = dialog(f.buffer_mut(), screen, 50, 6, "Edit", dialog_style);
+            put(f.buffer_mut(), inner.x, inner.y, &fit("Save the changes to", inner.width as usize), dialog_style);
+            put(f.buffer_mut(), inner.x, inner.y + 1, &fit(&name, inner.width as usize), dialog_style);
+            buttons(f.buffer_mut(), inner, inner.y + 3, &QUIT_BUTTONS, Some(focus), self);
+        }
+        if let Some(c) = cursor.filter(|_| top) {
+            f.set_cursor_position(c);
         }
     }
 }

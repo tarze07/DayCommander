@@ -46,7 +46,9 @@ pub struct AppSettings {
     pub confirm_delete: bool,
     pub confirm_overwrite: bool,
     pub confirm_quit: bool,
-    /// Program for F4; empty means $EDITOR or Notepad.
+    /// F4 opens the built-in editor; off: the external program below.
+    pub internal_editor: bool,
+    /// External program for F4; empty means $EDITOR or Notepad.
     pub editor: Option<String>,
     pub skin: String,
     pub left: PanelSettings,
@@ -61,6 +63,7 @@ impl Default for AppSettings {
             confirm_delete: true,
             confirm_overwrite: true,
             confirm_quit: true,
+            internal_editor: true,
             editor: None,
             skin: "classic".into(),
             left: PanelSettings::default(),
@@ -84,6 +87,11 @@ impl SettingsStore {
 
     pub fn default_location() -> SettingsStore {
         SettingsStore::new(crate::platform::config_dir().join("settings-rs.json"))
+    }
+
+    /// The command history (one command per line), next to the settings file.
+    pub fn history_file(&self) -> PathBuf {
+        self.file.parent().unwrap_or(Path::new(".")).join("history-rs.txt")
     }
 
     /// The user's own skins (*.json); the same directory as the C# version uses.

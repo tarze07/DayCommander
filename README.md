@@ -11,7 +11,8 @@ Działa też na Linuksie i macOS, ale głównym celem jest Windows (Windows Term
 W zakładce **Releases** na GitHubie są dwie paczki ZIP:
 
 - `DayCommander-vX.Y.Z-win-x64.zip`: wersja w C#, `DayCommander.exe` plus README. Exe działa bez instalacji i bez .NET.
-- `DayCommander-rs-vX.Y.Z-win-x64.zip`: ta sama aplikacja napisana w Rust (patrz [Wersja w Rust](#wersja-w-rust--ratatui)), `DayCommander-rs.exe` ma ok. 2,5 MB.
+- `DayCommander-rs-vX.Y.Z-win-x64.zip`: ta sama aplikacja napisana w Rust (patrz [Wersja w Rust](#wersja-w-rust--ratatui)), `DayCommander-rs.exe` ma ok. 2,5 MB,
+  plus skrypty `dc.cmd` i `dc.ps1` (konsola zostaje po wyjściu w katalogu z panelu, patrz niżej).
 
 Rozpakuj ZIP (prawy przycisk → **Wyodrębnij wszystkie...**) i uruchom exe z rozpakowanego katalogu.
 Sumy kontrolne są w `SHA256SUMS.txt`.
@@ -69,9 +70,18 @@ Gotowe wydania są w zakładce **Releases**.
 | `Alt+F7` | wyszukiwanie plików |
 | `Ctrl+R` / `Ctrl+U` | odśwież / zamień panele |
 | `Ctrl+Enter` | wstaw nazwę pliku do wiersza poleceń |
+| `Ctrl+O` | schowaj panele – konsola z wynikami poleceń (jak w mc); `Ctrl+O` lub `exit` przywraca panele |
+| `Alt+P` / `Alt+N` | poprzednie / następne polecenie z historii |
+| `Alt+H` | lista historii poleceń (wybrane trafia do wiersza poleceń) |
 
 Wpisywany tekst trafia do wiersza poleceń pod panelami. Polecenie jest wykonywane przez `cmd.exe`
-(na Linuksie `/bin/sh`), a jego wynik pokazuje się w podglądzie. `cd <katalog>` zmienia katalog panelu.
+(na Linuksie `/bin/sh`) w zwykłej konsoli, jak w mc: panele chowają się na czas polecenia i wracają
+od razu po jego zakończeniu, a jego wynik widać po **Ctrl+O**. Działają też programy interaktywne.
+`cd <katalog>` (także `cd ..`, `cd \`, `cd /d D:\x`, samo `D:`) zmienia katalog panelu.
+
+W konsoli **Ctrl+O** można wpisywać kolejne polecenia, a `cd` zmienia katalog; **↑** / **↓** przegląda historię,
+`Esc` czyści wiersz. Po powrocie (**Ctrl+O** lub `exit`) aktywny panel przechodzi do katalogu ustawionego w konsoli.
+Historia poleceń (do 200) jest zapisywana w pliku `history.txt` obok `settings.json`.
 
 ## Menu (F9)
 
@@ -224,6 +234,7 @@ z biblioteką **[ratatui](https://ratatui.rs) 0.30** (i crossterm). Ma te same k
 kopiowanie i przenoszenie w tle z postępem, pytanie o nadpisanie, wyszukiwanie (Alt+F7),
 podgląd F3 (tekst/hex), menu Options i skórki. Wbudowane skórki są te same, a własne
 `*.json` są czytane z tego samego katalogu `skins`, co w wersji C#.
+Tylko wersja Rust ma wyszukiwanie w podglądzie, wbudowany edytor i wyjście do katalogu z panelu (opisane niżej).
 
 ```bash
 cd rust
@@ -237,14 +248,61 @@ Na Windows `cargo build --release` daje jeden plik `target\release\daycommander-
 Różnice względem wersji C#:
 
 - ustawienia są w osobnym pliku `settings-rs.json` (obok `settings.json`), więc obie wersje mogą działać jednocześnie;
-- program z linii poleceń uruchamia się w zwykłej konsoli, a panele wracają po naciśnięciu Enter (jak w mc);
+- **historia poleceń** jest w osobnym pliku `history-rs.txt` (Ctrl+O, Alt+P / Alt+N / Alt+H działają tak samo jak w wersji C#);
 - obsługa myszy: klik w menu, w pasek klawiszy i w pliki, dwuklik, kółko.
 
+### Wyszukiwanie w podglądzie (F3)
+
+**F7** lub `/` otwiera pole *Search for:* w górnym wierszu. Enter szuka od miejsca widocznego na ekranie
+(bez rozróżniania wielkości liter), przewija do wyniku i podświetla go. **n** albo **Shift+F7** to następny
+wynik, **N** poprzedni. Po dojściu do końca pliku szukanie wraca na początek (i mówi o tym w górnym wierszu).
+W trybie hex (F4) szukane są bajty tekstu.
+
+### Wbudowany edytor (F4)
+
+F4 otwiera plik w edytorze wbudowanym, a **Shift+F4** pyta o nazwę i tworzy nowy plik.
+Edytor obsługuje tekst UTF-8 i zostawia końce linii (LF albo CRLF), znacznik BOM i ostatni znak nowej linii tak, jak były.
+Plików binarnych, większych niż 16 MB i w innym kodowaniu (np. Windows-1250) nie otwiera. Dla nich można ustawić
+zewnętrzny program w *Options → Editor...* i wyłączyć edytor wbudowany w *Options → Configuration*
+(*Use the built-in editor*); wtedy F4 uruchamia ten program jak wcześniej.
+
+| Klawisz | Działanie |
+|---|---|
+| `F2` / `Ctrl+S` | zapis |
+| `F10` / `Esc` | wyjście (przy niezapisanych zmianach pyta: *Save* / *Don't save* / *Cancel*) |
+| `Shift+strzałki`, `Ctrl+A` | zaznaczanie, zaznacz wszystko |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | kopiuj / wytnij / wklej (schowek wspólny dla plików w jednej sesji; wklejanie z terminala też działa) |
+| `Ctrl+Z` / `Ctrl+Y` | cofnij / ponów |
+| `F7` / `Ctrl+F`, `Shift+F7` | szukaj, następny wynik |
+| `F4` / `Ctrl+H` | zamień wszystkie wystąpienia (z rozróżnianiem wielkości liter, jeden krok cofania) |
+| `F8` / `Ctrl+K` | usuń linię (albo zaznaczenie) |
+| `Ctrl+G` / `Alt+L` | idź do linii |
+| `Ctrl+←` / `Ctrl+→`, `Ctrl+Home` / `Ctrl+End` | słowo w lewo / w prawo, początek / koniec pliku |
+| `F1` | lista klawiszy |
+
+Enter zachowuje wcięcie linii, a Tab wstawia tabulator, jeśli plik już ich używa, w przeciwnym razie spacje (co 4 kolumny).
+Kliknięcie myszą ustawia kursor, a kółko przewija.
+
+### Wyjście (F10) w katalogu z panelu
+
+Program nie może sam zmienić katalogu konsoli, z której go uruchomiono. Robi to, tak jak w mc, mały skrypt:
+DayCommander z opcją `--printwd PLIK` zapisuje przy wyjściu katalog aktywnego panelu do pliku,
+a skrypt przechodzi do niego. W paczce ZIP są gotowe skrypty, które trzeba trzymać obok `DayCommander-rs.exe`
+(albo ustawić zmienną `DAYCOMMANDER_EXE` na pełną ścieżkę exe):
+
+- **cmd.exe**: uruchamiaj `dc` (czyli `dc.cmd`) zamiast exe, np. po dodaniu katalogu z programem do `PATH`.
+- **PowerShell**: `dc.ps1`, najwygodniej z aliasem w `$PROFILE`: `Set-Alias dc C:\Programy\DayCommander\dc.ps1`.
+  Jeśli PowerShell blokuje skrypt pobrany z internetu, odblokuj go raz: `Unblock-File C:\Programy\DayCommander\dc.ps1`.
+- **bash / zsh** (Linux, macOS): dopisz do `~/.bashrc` wiersz `. /ścieżka/do/rust/wrappers/dc.sh` i uruchamiaj `dcr`.
+
+Skrypty są w [`rust/wrappers/`](rust/wrappers/). CI sprawdza `dc.cmd` i `dc.ps1` (w Windows PowerShell 5.1 i PowerShell 7)
+na katalogu z polskimi znakami w nazwie.
+
 Struktura: `src/app.rs` (stan i klawisze), `src/ui.rs` (rysowanie), `src/ops.rs` (kopiowanie,
-przenoszenie, usuwanie w wątku), `src/panel.rs`, `src/search.rs`, `src/skin.rs`, `src/settings.rs`.
+przenoszenie, usuwanie w wątku), `src/editor.rs` (edytor), `src/viewer.rs` (podgląd), `src/panel.rs`,
+`src/search.rs`, `src/skin.rs`, `src/settings.rs`.
 Testy w `tests/ui.rs` sterują całym programem na wirtualnym terminalu (`TestBackend`) klawisz po klawiszu.
 
 ## Ograniczenia obecnej wersji
 
-- Wiersz poleceń tylko przechwytuje wynik – programy interaktywne (np. `python` bez argumentów) nie działają.
-- Brak: wbudowanego edytora, menu użytkownika `F2`, pokazywania wyników wyszukiwania w panelu (*panelize*), archiwów, FTP/SFTP, konfiguracji kolorów i układu.
+- Brak: wbudowanego edytora w wersji C# (jest w wersji Rust), menu użytkownika `F2`, pokazywania wyników wyszukiwania w panelu (*panelize*), archiwów, FTP/SFTP, konfiguracji kolorów i układu.

@@ -1,3 +1,4 @@
+﻿using DayCommander.Core;
 using Terminal.Gui.Input;
 
 namespace DayCommander.UiTests;
@@ -239,21 +240,142 @@ public sealed class MainWindowTests
     }
 
     [Fact]
-    public void Command_line_runs_a_shell_command_and_shows_its_output()
+    public void Command_line_runs_a_command_in_the_console_and_keeps_it_in_the_history()
+    {
+        using UiScript ui = new();
+
+        // Enter leaves the panels: the command runs in the console (Program), as in mc.
+        ui.WaitForText("Name")
+          .Type("echo hello-from-dc")
+          .WaitForText("echo hello-from-dc")
+          .Press(Key.Enter);
+
+        ui.Run();
+
+        Assert.Equal(new ConsoleRequest(ui.LeftPath, "echo hello-from-dc"), ui.Window.Request);
+        Assert.Equal(["echo hello-from-dc"], File.ReadAllLines(ui.HistoryPath));
+    }
+
+    [Fact]
+    public void Ctrl_O_hides_the_panels_for_the_console_of_the_active_panel()
     {
         using UiScript ui = new();
 
         ui.WaitForText("Name")
-          .Type("echo hello-from-dc")
-          .WaitForText("echo hello-from-dc")
-          .Press(Key.Enter)
-          .WaitForText("$ echo hello-from-dc") // viewer title
-          .WaitUntil("output shown", () => ui.Screen.Split('\n').Any(l => l.Contains("hello-from-dc") && !l.Contains("echo")))
-          .Press(Key.Esc)
-          .WaitForText("PullDn")
+          .Press(Key.Tab)
+          .WaitUntil("right panel active", () => ui.Window.RightActive)
+          .Press(Key.O.WithCtrl);
+
+        ui.Run();
+
+        Assert.Equal(new ConsoleRequest(ui.RightPath, null), ui.Window.Request);
+        Assert.True(ui.Window.RightActive);
+    }
+
+    [Fact]
+    public void Quitting_asks_for_no_console()
+    {
+        using UiScript ui = new();
+        ui.WaitForText("Name").Quit();
+        ui.Run();
+        Assert.Null(ui.Window.Request);
+    }
+
+    [Fact]
+    public void The_window_comes_back_over_the_same_panels_after_the_console()
+    {
+        using UiScript ui = new();
+        Directory.CreateDirectory(ui.Right("deeper"));
+        var left = new PanelState(ui.LeftPath);
+        var right = new PanelState(ui.Right("deeper"));
+        var history = new CommandHistory(["echo before"]);
+        ui.CreateWindow = store => new MainWindow(store, ui.Settings, left, right, history, rightActive: true);
+
+        ui.WaitForText(ui.Right("deeper") + "> ")
+          .WaitUntil("right panel active", () => ui.Window.RightActive && ReferenceEquals(ui.Window.ActiveState, right))
+          .Press(Key.P.WithAlt)
+          .WaitForText("> echo before")
           .Quit();
 
         ui.Run();
+    }
+
+    [Fact]
+    public void Alt_P_and_Alt_N_browse_the_command_history()
+    {
+        using UiScript ui = new();
+        File.WriteAllLines(ui.HistoryPath, ["echo one", "echo two"]);
+
+        ui.WaitForText("Name")
+          .Type("draft")
+          .Press(Key.P.WithAlt)
+          .WaitForText("> echo two_")
+          .Press(Key.P.WithAlt)
+          .WaitForText("> echo one_")
+          .Press(Key.P.WithAlt) // nothing older
+          .WaitForText("> echo one_")
+          .Press(Key.N.WithAlt)
+          .WaitForText("> echo two_")
+          .Press(Key.N.WithAlt)
+          .WaitForText("> draft_")
+          .Press(Key.Esc)
+          .WaitUntil("command line cleared", () => ui.Window.CommandText.Length == 0)
+          .Quit();
+
+        ui.Run();
+    }
+
+    [Fact]
+    public void Alt_H_lists_the_history_and_puts_the_choice_on_the_command_line()
+    {
+        using UiScript ui = new();
+        File.WriteAllLines(ui.HistoryPath, ["echo one", "echo two"]);
+
+        ui.WaitForText("Name")
+          .Press(Key.H.WithAlt)
+          .WaitForText("Command history")
+          .Press(Key.CursorUp) // the newest is selected; one up is the older one
+          .Press(Key.Enter)
+          .WaitForMainWindow()
+          .WaitUntil("choice on the command line", () => ui.Window.CommandText == "echo one")
+          .Press(Key.Esc)
+          .Quit();
+
+        ui.Run();
+    }
+
+    [Fact]
+    public void Alt_H_with_no_history_says_so()
+    {
+        using UiScript ui = new();
+
+        ui.WaitForText("Name")
+          .Press(Key.H.WithAlt)
+          .WaitForText("No commands yet.")
+          .Press(Key.Enter)
+          .Quit();
+
+        ui.Run();
+    }
+
+    [Fact]
+    public void Cd_on_the_command_line_is_kept_in_the_history_too()
+    {
+        using UiScript ui = new();
+        Directory.CreateDirectory(ui.Left("sub"));
+
+        ui.WaitForText("Name")
+          .Type("cd sub")
+          .Press(Key.Enter)
+          .WaitUntil("in sub", () => ui.Window.LeftState.CurrentPath == ui.Left("sub"))
+          .Type("cd..")
+          .Press(Key.Enter)
+          .WaitUntil("back up", () => ui.Window.LeftState.CurrentPath == ui.LeftPath)
+          .Quit();
+
+        ui.Run();
+
+        Assert.Equal(["cd sub", "cd.."], File.ReadAllLines(ui.HistoryPath));
     }
 
     [Fact]
