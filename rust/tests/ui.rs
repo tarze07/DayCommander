@@ -251,18 +251,6 @@ fn f3_views_a_file_and_f4_in_the_viewer_shows_hex() {
 }
 
 #[test]
-fn f4_asks_for_the_editor() {
-    let (l, r) = dirs();
-    let mut ui = Ui::new(l.path(), r.path());
-    ui.focus("readme.txt");
-    ui.f(4);
-    match &ui.app.external {
-        Some(daycommander::shell::External::Edit { path, .. }) => assert_eq!(path, &l.path().join("readme.txt")),
-        other => panic!("expected an edit request, got {other:?}"),
-    }
-}
-
-#[test]
 fn command_line_cd_changes_directory_and_other_commands_go_to_the_shell() {
     let (l, r) = dirs();
     let mut ui = Ui::new(l.path(), r.path());
@@ -697,4 +685,148 @@ fn alt_h_lists_the_history_and_puts_the_choice_on_the_command_line() {
     ui.enter();
     assert!(ui.app.modals.is_empty());
     assert_eq!(ui.app.command.text(), "echo one");
+}
+
+#[test]
+fn viewer_f7_finds_text_highlights_it_and_n_goes_to_the_next() {
+    let (l, r) = dirs();
+    let text: String = (1..=100)
+        .map(|i| if i % 40 == 0 { format!("line {i} NEEDLE here\n") } else { format!("line {i}\n") })
+        .collect();
+    fs::write(l.path().join("big.txt"), text).unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("big.txt");
+    ui.f(3);
+    assert!(ui.screen().contains("F7 search"));
+    ui.f(7);
+    assert!(ui.screen().contains("Search for:"));
+    ui.type_text("needle");
+    ui.enter();
+    let s = ui.screen();
+    assert!(s.contains("line 40 NEEDLE here"), "scrolled to the match:\n{s}");
+    let Some(Modal::Viewer(v)) = ui.app.modals.last() else { panic!("viewer closed") };
+    assert_eq!(v.found, Some((39, 8, 6)));
+    // The match is drawn in the highlight colour.
+    let buf = ui.term.backend().buffer().clone();
+    let row = (0..30u16)
+        .find(|&y| (0..100u16).map(|x| buf[(x, y)].symbol()).collect::<String>().contains("line 40 "))
+        .unwrap();
+    assert_eq!(buf[(8, row)].style().bg, ui.app.skin.get("cursor").bg);
+    assert_ne!(buf[(2, row)].style().bg, ui.app.skin.get("cursor").bg);
+
+    ui.key(KeyCode::Char('n'));
+    assert!(ui.screen().contains("line 80 NEEDLE here"));
+    ui.key(KeyCode::Char('n'));
+    assert!(ui.screen().contains("continued from the top"));
+    ui.f(7);
+    ui.type_text("missing");
+    ui.enter();
+    assert!(ui.screen().contains("Not found: missing"));
+    ui.esc();
+    assert!(ui.app.modals.is_empty());
+}
+
+#[test]
+fn f4_opens_the_built_in_editor_and_f2_saves() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("readme.txt");
+    ui.f(4);
+    let s = ui.screen();
+    assert!(s.contains("hello from the left") && s.contains("Ln 1/1") && s.contains("2Save"), "{s}");
+    ui.key_with(KeyCode::End, KeyModifiers::NONE);
+    ui.type_text("!");
+    ui.enter();
+    ui.type_text("second");
+    assert!(ui.screen().contains(" *"), "marked as changed");
+    ui.f(2);
+    assert!(ui.screen().contains("Saved"));
+    assert_eq!(fs::read_to_string(l.path().join("readme.txt")).unwrap(), "hello from the left!\nsecond");
+    ui.f(10);
+    assert!(ui.app.modals.is_empty(), "saved, so it leaves without asking");
+}
+
+#[test]
+fn the_editor_asks_before_dropping_changes_and_f1_shows_its_keys() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("readme.txt");
+    ui.f(4);
+    ui.f(1);
+    let s = ui.screen();
+    assert!(s.contains("Built-in editor") && s.contains("hello from the left"), "help over the text:\n{s}");
+    ui.esc();
+    ui.type_text("x");
+    ui.esc();
+    assert!(ui.screen().contains("Save the changes to"));
+    ui.key(KeyCode::Char('d'));
+    assert!(ui.app.modals.is_empty());
+    assert_eq!(fs::read_to_string(l.path().join("readme.txt")).unwrap(), "hello from the left");
+}
+
+#[test]
+fn shift_f4_creates_a_new_file_and_the_panel_shows_it() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.shift_f(4);
+    assert!(ui.screen().contains("File to edit"));
+    ui.type_text("notes.md");
+    ui.enter();
+    ui.type_text("# Notes");
+    ui.ctrl('s');
+    ui.f(10);
+    assert_eq!(fs::read_to_string(l.path().join("notes.md")).unwrap(), "# Notes");
+    assert_eq!(ui.current_name(), "notes.md");
+}
+
+#[test]
+fn the_editor_search_replace_and_clipboard_work_through_the_app() {
+    let (l, r) = dirs();
+    fs::write(l.path().join("code.txt"), "let a = 1;\nlet b = a;\n").unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("code.txt");
+    ui.f(4);
+    ui.f(7);
+    ui.type_text("B =");
+    ui.enter();
+    let Some(Modal::Editor(e)) = ui.app.modals.last() else { panic!() };
+    assert_eq!(e.selected_text().as_deref(), Some("b ="));
+    ui.ctrl('c');
+    ui.ctrl('g');
+    ui.type_text("1");
+    ui.enter();
+    ui.ctrl('v');
+    ui.f(4);
+    ui.type_text("let");
+    ui.enter();
+    ui.type_text("const");
+    ui.enter();
+    assert!(ui.screen().contains("Replaced 2 times"));
+    ui.f(2);
+    ui.f(10);
+    assert_eq!(fs::read_to_string(l.path().join("code.txt")).unwrap(), "b =const a = 1;\nconst b = a;\n");
+}
+
+#[test]
+fn with_the_built_in_editor_off_f4_runs_the_external_one() {
+    let (l, r) = dirs();
+    let settings = AppSettings { internal_editor: false, ..AppSettings::default() };
+    let mut ui = Ui::with_settings(l.path(), r.path(), settings);
+    ui.focus("readme.txt");
+    ui.f(4);
+    assert!(ui.app.modals.is_empty());
+    match &ui.app.external {
+        Some(daycommander::shell::External::Edit { path, .. }) => assert_eq!(path, &l.path().join("readme.txt")),
+        other => panic!("expected an edit request, got {other:?}"),
+    }
+}
+
+#[test]
+fn binary_files_are_not_opened_in_the_editor() {
+    let (l, r) = dirs();
+    fs::write(l.path().join("app.bin"), b"MZ\0\0\0").unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("app.bin");
+    ui.f(4);
+    assert!(ui.screen().contains("binary"));
 }

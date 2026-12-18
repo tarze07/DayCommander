@@ -26,6 +26,21 @@ pub const VERSION: &str = match option_env!("DAYCOMMANDER_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// F1 in the built-in editor.
+pub const EDITOR_HELP: &str = "Built-in editor - keyboard\n\n\
+    F2 / Ctrl+S        save\n\
+    F10 / Esc          leave (asks about unsaved changes)\n\
+    Shift+arrows       select;  Ctrl+A  select all\n\
+    Ctrl+C / Ctrl+X    copy / cut the selection\n\
+    Ctrl+V             paste (also Shift+Insert, or the terminal's paste)\n\
+    Ctrl+Z / Ctrl+Y    undo / redo\n\
+    F7 / Ctrl+F        search;  Shift+F7 / Alt+N  next,  Alt+P  previous\n\
+    F4 / Ctrl+H        replace all\n\
+    F8 / Ctrl+K        delete the line (or the selection)\n\
+    Ctrl+G / Alt+L     go to line\n\
+    Ctrl+Left/Right    word left / right;  Ctrl+Home/End  start / end\n\n\
+    UTF-8 text; line endings (LF / CRLF) are kept as they were.";
+
 // ---------------------------------------------------------------------------------------------
 // Dialogs
 
@@ -37,11 +52,16 @@ pub enum ConfirmAction {
 
 #[derive(Debug)]
 pub enum InputAction {
-    Transfer { sources: Vec<FileEntry>, is_move: bool },
+    Transfer {
+        sources: Vec<FileEntry>,
+        is_move: bool,
+    },
     Mkdir,
     Filter(usize),
     Select(bool),
     Editor,
+    /// Shift+F4: the name of a file to edit (new or existing).
+    NewFile,
 }
 
 #[derive(Debug)]
@@ -213,6 +233,7 @@ pub enum Modal {
     Results(FindResults),
     Skins { skins: Vec<Skin>, selected: usize, original: Skin, errors: Vec<String> },
     Viewer(Viewer),
+    Editor(crate::editor::Editor),
 }
 
 /// What the dialog stack does with a dialog after a key.
@@ -381,6 +402,8 @@ pub struct App {
     last_click: Option<(Instant, u16, u16)>,
     /// Commands run from the command line and the Ctrl+O console.
     pub history: crate::history::History,
+    /// The built-in editor's clipboard, shared by the files edited in one session.
+    pub clipboard: String,
 }
 
 impl App {
@@ -406,6 +429,7 @@ impl App {
             menu_titles: Vec::new(),
             last_click: None,
             history: crate::history::History::load(&store.history_file()),
+            clipboard: String::new(),
             store,
         };
         if let Some(problem) = app.store.load_error.clone() {
@@ -452,6 +476,12 @@ impl App {
             // Windows reports key releases too; act on presses (and auto-repeat) only.
             Event::Key(key) if key.kind != KeyEventKind::Release => self.handle_key(key),
             Event::Mouse(mouse) => self.handle_mouse(mouse.kind, mouse.column, mouse.row),
+            Event::Paste(text) if matches!(self.modals.last(), Some(Modal::Editor(_))) => {
+                if let Some(Modal::Editor(e)) = self.modals.last_mut() {
+                    e.paste(&text);
+                    e.scroll_to_cursor();
+                }
+            }
             Event::Paste(text) if self.modals.is_empty() => self.command.insert_str(&text.replace(['\r', '\n'], " ")),
             _ => {}
         }
@@ -477,9 +507,12 @@ impl App {
     fn main_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let page = self.page(self.active) as isize;
 
         match key.code {
+            KeyCode::F(4) if shift => self.ask_new_file(),
+            KeyCode::F(14) => self.ask_new_file(),
             KeyCode::F(7) if alt => self.find_file(),
             KeyCode::F(1) if alt => self.choose_drive(0),
             KeyCode::F(2) if alt => self.choose_drive(1),
@@ -600,6 +633,26 @@ impl App {
                 MouseEventKind::ScrollDown => v.scroll(3),
                 MouseEventKind::ScrollUp => v.scroll(-3),
                 _ => {}
+            }
+            return;
+        }
+        if let Some(Modal::Editor(e)) = self.modals.last_mut() {
+            let mut function_key = None;
+            if e.prompt.is_none() && e.ask_quit.is_none() {
+                match kind {
+                    MouseEventKind::ScrollDown => e.scroll(3),
+                    MouseEventKind::ScrollUp => e.scroll(-3),
+                    // The key bar below the text.
+                    MouseEventKind::Down(MouseButton::Left) if y as usize > e.page => {
+                        function_key = Some((x as usize / (e.cols / 10).max(1) + 1).min(10) as u8);
+                    }
+                    // Row 0 is the status line.
+                    MouseEventKind::Down(MouseButton::Left) if y >= 1 => e.click(x as usize, y as usize - 1),
+                    _ => {}
+                }
+            }
+            if let Some(n) = function_key {
+                self.handle_key(KeyEvent::new(KeyCode::F(n), KeyModifiers::NONE));
             }
             return;
         }
@@ -802,10 +855,38 @@ impl App {
     }
 
     fn edit_current(&mut self) {
-        if let Some(entry) = self.active_panel().current().filter(|e| !e.is_dir) {
+        let Some(entry) = self.active_panel().current().filter(|e| !e.is_dir).cloned() else { return };
+        if self.settings.internal_editor {
+            self.open_editor(&entry.path);
+        } else {
             let cwd = self.active_panel().path().to_path_buf();
-            self.external = Some(External::Edit { path: entry.path.clone(), cwd });
+            self.external = Some(External::Edit { path: entry.path, cwd });
         }
+    }
+
+    /// The built-in editor on `path`; a file that does not exist yet is created on save.
+    pub fn open_editor(&mut self, path: &Path) {
+        let opened =
+            if path.exists() { crate::editor::Editor::open(path) } else { Ok(crate::editor::Editor::new_file(path)) };
+        match opened {
+            Ok(mut e) => {
+                e.clipboard = self.clipboard.clone();
+                self.modals.push(Modal::Editor(e));
+            }
+            Err(e) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.error("Edit", &format!("Cannot edit {name}:\n{e}"));
+            }
+        }
+    }
+
+    fn ask_new_file(&mut self) {
+        self.modals.push(Modal::Input {
+            title: "Edit".into(),
+            prompt: "File to edit (a new name creates the file):".into(),
+            input: TextInput::default(),
+            action: InputAction::NewFile,
+        });
     }
 
     fn start_transfer(&mut self, is_move: bool) {
@@ -1030,7 +1111,7 @@ impl App {
              Left / Right   page up / page down (when nothing is typed)\n\
              Insert         select / unselect file\n\
              +  \\  *        select by mask / unselect / invert\n\
-             F3 / F4        view / edit\n\
+             F3 / F4        view / edit (Shift+F4: new file)\n\
              F5 / F6        copy / move or rename\n\
              F7 / F8        make directory / delete\n\
              F9             menu        F10  quit\n\
@@ -1041,6 +1122,11 @@ impl App {
              Ctrl+Enter     put the file name on the command line\n\
              Ctrl+O         hide the panels: the console with command output\n\
              Alt+P / Alt+N  previous / next command,  Alt+H  history\n\n\
+             Viewer (F3):   F7 or / search,  n / Shift+F7 next,  N previous,  F4 hex\n\
+             Editor (F4):   F2 / Ctrl+S save,  F10 / Esc leave,  Shift+arrows select,\n\
+                            Ctrl+C / X / V copy, cut, paste,  Ctrl+Z / Ctrl+Y undo, redo,\n\
+                            F7 search,  Shift+F7 next,  F4 replace,  F8 / Ctrl+K delete line,\n\
+                            Ctrl+G go to line,  Ctrl+A select all\n\n\
              Commands typed below the panels run in the console; Ctrl+O shows their output.\n\
              Settings: {}",
             self.store.file.display()
@@ -1185,6 +1271,7 @@ impl App {
                 items: vec![
                     ("Auto save setup on exit".into(), self.settings.auto_save_setup),
                     ("Remember directories on exit".into(), self.settings.remember_directories),
+                    ("Use the built-in editor (F4)".into(), self.settings.internal_editor),
                 ],
                 selected: 0,
                 action: ChecksAction::Configuration,
@@ -1412,6 +1499,32 @@ impl App {
                 ViewerAction::Keep => Step::Keep,
                 ViewerAction::Close => Step::Close,
             },
+
+            Modal::Editor(editor) => {
+                if key.code == KeyCode::F(1) && editor.prompt.is_none() && editor.ask_quit.is_none() {
+                    self.message("Editor", EDITOR_HELP);
+                    return Step::Keep;
+                }
+                let action = editor.handle_key(key);
+                editor.scroll_to_cursor();
+                // One clipboard for all editors, while the program runs.
+                self.clipboard = editor.clipboard.clone();
+                match action {
+                    crate::editor::EditorAction::Keep => Step::Keep,
+                    crate::editor::EditorAction::Close => {
+                        let name = editor.path.file_name().map(|n| n.to_string_lossy().into_owned());
+                        let dir = editor.path.parent().map(Path::to_path_buf);
+                        self.reload_all();
+                        // A new file shows up in the panel with the cursor on it.
+                        if let (Some(name), Some(dir)) = (name, dir)
+                            && self.active_panel().path() == dir
+                        {
+                            self.active_mut().focus(&name);
+                        }
+                        Step::Close
+                    }
+                }
+            }
         }
     }
 
@@ -1481,6 +1594,17 @@ impl App {
                     self.active_mut().select_pattern(&text, select);
                 }
             }
+            InputAction::NewFile => {
+                let name = text.trim();
+                if !name.is_empty() {
+                    let path = absolute(&self.active_panel().path().join(name));
+                    if path.is_dir() {
+                        self.error("Edit", &format!("{} is a directory.", path.display()));
+                    } else {
+                        self.open_editor(&path);
+                    }
+                }
+            }
             InputAction::Editor => {
                 self.settings.editor = Some(text.trim().to_string()).filter(|t| !t.is_empty());
                 self.save_settings_only();
@@ -1532,6 +1656,7 @@ impl App {
             ChecksAction::Configuration => {
                 self.settings.auto_save_setup = values[0];
                 self.settings.remember_directories = values[1];
+                self.settings.internal_editor = values[2];
             }
             ChecksAction::Confirmation => {
                 self.settings.confirm_delete = values[0];

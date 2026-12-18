@@ -5,6 +5,7 @@
 pub mod app;
 pub mod compare;
 pub mod console;
+pub mod editor;
 pub mod entry;
 pub mod format;
 pub mod history;

@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+};
 use ratatui::crossterm::execute;
 
 use daycommander::app::{App, VERSION};
@@ -13,12 +15,26 @@ use daycommander::panel::absolute;
 use daycommander::settings::SettingsStore;
 use daycommander::shell::{self, External};
 
-const USAGE: &str = "Usage: daycommander-rs [LEFT_DIR] [RIGHT_DIR]\n       daycommander-rs --version";
+const USAGE: &str = "Usage: daycommander-rs [--printwd FILE] [LEFT_DIR] [RIGHT_DIR]\n       daycommander-rs --version\n\n\
+--printwd FILE  on exit, write the active panel's directory to FILE (UTF-8, no newline),\n\
+                so a wrapper script can cd there: dc.cmd (cmd.exe) or dc.ps1 (PowerShell).";
 
 fn main() {
     let mut paths: Vec<PathBuf> = Vec::new();
-    for arg in std::env::args_os().skip(1) {
+    let mut printwd: Option<PathBuf> = None;
+    // Undocumented, for testing the wrapper scripts: quit at once in this directory.
+    let mut exit_in: Option<PathBuf> = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--printwd" | "-P") => match args.next() {
+                Some(file) => printwd = Some(PathBuf::from(file)),
+                None => {
+                    eprintln!("daycommander-rs: --printwd needs a file name\n\n{USAGE}");
+                    std::process::exit(2);
+                }
+            },
+            Some("--exit-in") => exit_in = args.next().map(PathBuf::from),
             Some("--version" | "-v" | "-V") => {
                 println!("DayCommander (Rust) {VERSION}");
                 return;
@@ -45,6 +61,11 @@ fn main() {
         None => remembered(&settings.right.path).unwrap_or_else(|| left.clone()),
     };
 
+    if let Some(dir) = exit_in {
+        write_wd(printwd.as_deref(), &absolute(&dir));
+        return;
+    }
+
     let mut app = App::new(store, settings, &left, &right);
     let mut terminal = start();
     let result = run(&mut terminal, &mut app);
@@ -53,16 +74,28 @@ fn main() {
         eprintln!("daycommander-rs: {e}");
         std::process::exit(1);
     }
+    // F10: the wrapper script changes the shell's directory to where the user was.
+    write_wd(printwd.as_deref(), app.active_panel().path());
+}
+
+/// `--printwd`: the directory to go to after the program, for the wrapper script.
+fn write_wd(file: Option<&std::path::Path>, dir: &std::path::Path) {
+    if let Some(file) = file
+        && let Err(e) = std::fs::write(file, dir.display().to_string())
+    {
+        eprintln!("daycommander-rs: cannot write {}: {e}", file.display());
+    }
 }
 
 fn start() -> DefaultTerminal {
     let terminal = ratatui::init();
-    let _ = execute!(io::stdout(), EnableMouseCapture);
+    // Pastes arrive whole (Event::Paste), so the editor does not indent every pasted line again.
+    let _ = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);
     terminal
 }
 
 fn stop() {
-    let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
 }
 
