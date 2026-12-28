@@ -35,15 +35,15 @@ CI (GitHub Actions) buduje też obie paczki ZIP tak samo jak wydanie: artefakty 
 
 1. Opisz zmiany w `release-notes/vX.Y.Z.md` i zmerguj je do `main`. Bez tego pliku GitHub sam wygeneruje listę zmian.
 2. Uruchom wydanie na jeden z dwóch sposobów:
-   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.4.0`) i kliknij **Run workflow**. Tag `v0.4.0` powstanie sam.
+   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.5.0`) i kliknij **Run workflow**. Tag `v0.5.0` powstanie sam.
    - **Gitem:** wypchnij tag na `main`:
 
 ```bash
-git tag v0.4.0 origin/main
+git tag v0.5.0 origin/main
 ```
 
 ```bash
-git push origin v0.4.0
+git push origin v0.5.0
 ```
 
 Workflow `release` buduje na Windowsie obie wersje (C# i Rust) z podaną wersją i uruchamia wszystkie testy.
@@ -282,6 +282,24 @@ zewnętrzny program w *Options → Editor...* i wyłączyć edytor wbudowany w *
 
 Enter zachowuje wcięcie linii, a Tab wstawia tabulator, jeśli plik już ich używa, w przeciwnym razie spacje (co 4 kolumny).
 Kliknięcie myszą ustawia kursor, a kółko przewija.
+
+### Kolorowanie składni i Markdown (F3, F4)
+
+Podgląd i wbudowany edytor kolorują składnię według rozszerzenia pliku: Rust, C, C++, C#, Java,
+Go, JavaScript / TypeScript, Python, PowerShell, cmd / bat, sh, SQL, JSON, TOML / INI, YAML,
+XML / HTML / csproj, CSS, Markdown, Makefile i Dockerfile. Komentarze, napisy, liczby, słowa
+kluczowe i typy dostają osobne kolory, dobrane do skórki (jaśniejsze na ciemnym tle, ciemniejsze
+na jasnym, a w skórkach green i amber tylko jasność i pogrubienie). Komentarze blokowe
+i napisy wielowierszowe są śledzone między liniami.
+
+Pliki `.md` podgląd pokazuje sformatowane (w nagłówku `MD`):
+
+* tabele są rysowane ramką `┌─┬─┐ │ ├─┼─┤ └─┴─┘` z kolumnami wyrównanymi według wiersza `|:---|---:|`,
+* bloki kodu ```` ``` ```` są w ramce z nazwą języka u góry i kolorowane składnią tego języka,
+* nagłówki są podkreślone (`═` dla `#`, `─` dla `##`), cytaty mają `│`, listy `•`,
+* `kod`, **pogrubienie** i linki są pokazane bez znaczników (adres linku w nawiasie).
+
+F8 przełącza między widokiem sformatowanym a źródłem. Szukanie (F7) działa na tym, co widać.
 
 ### Wyjście (F10) w katalogu z panelu
 

@@ -830,3 +830,72 @@ fn binary_files_are_not_opened_in_the_editor() {
     ui.f(4);
     assert!(ui.screen().contains("binary"));
 }
+
+fn row_of(ui: &mut Ui, text: &str) -> u16 {
+    let s = ui.screen();
+    s.lines().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text} not on screen:\n{s}")) as u16
+}
+
+fn col_of(ui: &mut Ui, row: u16, text: &str) -> u16 {
+    let s = ui.screen();
+    let line = s.lines().nth(row as usize).unwrap();
+    line[..line.find(text).unwrap()].chars().count() as u16
+}
+
+#[test]
+fn markdown_in_the_viewer_frames_tables_and_code_blocks_and_f8_shows_the_source() {
+    let (l, r) = dirs();
+    let md = "# Keys\n\n| Key | Action |\n|-----|--------|\n| F4 | edit |\n\n```rust\nfn main() {}\n```\n";
+    fs::write(l.path().join("notes.md"), md).unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("notes.md");
+    ui.f(3);
+    let s = ui.screen();
+    assert!(s.contains("MD") && s.contains("F8 source"), "{s}");
+    assert!(s.contains("Keys") && s.contains("════") && !s.contains("# Keys"), "the title is underlined");
+    assert!(s.contains("┌─────┬────────┐") && s.contains("│ F4  │ edit   │") && s.contains("└─────┴────────┘"), "{s}");
+    assert!(s.contains("┌─ rust ─") && s.contains("│ fn main() {}"), "{s}");
+    assert!(!s.contains("```") && !s.contains("|-----|"));
+
+    // "fn" in the code block is coloured as a keyword.
+    let row = row_of(&mut ui, "fn main()");
+    let x = col_of(&mut ui, row, "fn main()");
+    let keyword = daycommander::highlight::style(&ui.app.skin, daycommander::highlight::Kind::Keyword);
+    assert_eq!(ui.term.backend().buffer()[(x, row)].style().fg, keyword.fg);
+
+    ui.f(8);
+    let s = ui.screen();
+    assert!(s.contains("```rust") && s.contains("|-----|--------|") && s.contains("F8 formatted"), "{s}");
+    ui.f(8);
+    assert!(ui.screen().contains("┌─────┬────────┐"));
+    // Search works on what is shown.
+    ui.f(7);
+    ui.type_text("edit");
+    ui.enter();
+    let Some(Modal::Viewer(v)) = ui.app.modals.last() else { panic!() };
+    assert!(v.found.is_some());
+}
+
+#[test]
+fn source_code_is_coloured_in_the_viewer_and_the_editor() {
+    let (l, r) = dirs();
+    fs::write(l.path().join("main.rs"), "// note\nfn main() { let s = \"txt\"; }\n").unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    let style = |ui: &Ui, k| daycommander::highlight::style(&ui.app.skin, k).fg;
+    ui.focus("main.rs");
+    for key in [3, 4] {
+        ui.f(key);
+        let row = row_of(&mut ui, "// note");
+        let x = col_of(&mut ui, row, "// note");
+        let buf = ui.term.backend().buffer().clone();
+        assert_eq!(buf[(x, row)].style().fg, style(&ui, daycommander::highlight::Kind::Comment), "F{key}: comment");
+        let row = row_of(&mut ui, "fn main()");
+        let x = col_of(&mut ui, row, "fn main()");
+        let s = col_of(&mut ui, row, "\"txt\"");
+        let buf = ui.term.backend().buffer().clone();
+        assert_eq!(buf[(x, row)].style().fg, style(&ui, daycommander::highlight::Kind::Keyword), "F{key}: keyword");
+        assert_eq!(buf[(s, row)].style().fg, style(&ui, daycommander::highlight::Kind::String), "F{key}: string");
+        ui.f(10);
+        assert!(ui.app.modals.is_empty());
+    }
+}

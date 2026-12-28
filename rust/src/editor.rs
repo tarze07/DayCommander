@@ -99,6 +99,8 @@ pub struct Editor {
     pub ask_quit: Option<usize>,
     /// Indent with tabs (the file already does) or with spaces.
     tabs: bool,
+    /// The language for syntax colours, from the file name.
+    pub lang: Option<&'static crate::highlight::Lang>,
 }
 
 impl Editor {
@@ -158,6 +160,7 @@ impl Editor {
             last_search: None,
             ask_quit: None,
             tabs,
+            lang: crate::highlight::detect(path),
         }
     }
 
@@ -229,6 +232,30 @@ impl Editor {
             x += w;
         }
         self.line_len(row)
+    }
+
+    /// The colours of the lines from `from` on, `count` of them. The state is carried from the
+    /// top of the file, so a block comment opened above the screen still shows; very long
+    /// files start fresh at the screen's first line.
+    pub fn spans(&self, from: usize, count: usize) -> Vec<Vec<crate::highlight::Span>> {
+        use crate::highlight::{State, line};
+        let Some(lang) = self.lang else { return vec![Vec::new(); count] };
+        let mut state = State::Normal;
+        if self.lines.len() <= 50_000 {
+            for text in &self.lines[..from.min(self.lines.len())] {
+                state = line(lang, text, state).1;
+            }
+        }
+        self.lines
+            .iter()
+            .skip(from)
+            .take(count)
+            .map(|text| {
+                let (spans, next) = line(lang, text, state);
+                state = next;
+                spans
+            })
+            .collect()
     }
 
     // ---- editing primitives -------------------------------------------------------------------
