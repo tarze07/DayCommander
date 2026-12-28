@@ -665,9 +665,17 @@ impl App {
         v.cols = cols;
         let total = v.line_count();
         let pct = ((v.top + rows).min(total) * 100).checked_div(total).unwrap_or(100) as u32;
-        let mode = if v.hex { "HEX " } else { "TEXT" };
+        let mode = if v.hex {
+            "HEX "
+        } else if v.formatted {
+            "MD  "
+        } else {
+            "TEXT"
+        };
+        let md =
+            if v.is_markdown() && !v.hex { if v.formatted { "  F8 source" } else { "  F8 formatted" } } else { "" };
         let info = format!(
-            "  {mode}  line {}/{}  {pct}%{}   F4 hex/text  F7 search  Esc close",
+            "  {mode}  line {}/{}  {pct}%{}   F4 hex/text{md}  F7 search  Esc close",
             v.top + 1,
             total,
             if v.truncated { "  (first 32 MB)" } else { "" }
@@ -682,6 +690,7 @@ impl App {
         };
         let header = format!(" {title}{info}");
         let mut cursor = None;
+        let skin = self.skin.clone();
         {
             let buf = f.buffer_mut();
             fill(buf, screen, style);
@@ -699,8 +708,22 @@ impl App {
                 let index = v.top + row;
                 let y = 1 + row as u16;
                 let line = if v.hex { v.hex_row(index) } else { v.lines()[index].clone() };
-                let skip: String = line.chars().skip(if v.hex { 0 } else { v.left }).collect();
-                put(buf, 0, y, &take_cols(&skip, cols), style);
+                if v.hex {
+                    put(buf, 0, y, &take_cols(&line, cols), style);
+                } else {
+                    // Syntax colours, character by character (wide characters take two columns).
+                    let spans = v.line_spans(index);
+                    let mut x = 0usize;
+                    for (i, c) in line.chars().enumerate().skip(v.left) {
+                        let w = width(c.encode_utf8(&mut [0; 4])).max(1);
+                        if x + w > cols {
+                            break;
+                        }
+                        let st = crate::highlight::style(&skin, crate::highlight::kind_at(&spans, i));
+                        put(buf, x as u16, y, &c.to_string(), st);
+                        x += w;
+                    }
+                }
                 // The match, in reverse colours.
                 let Some((at, first, len)) = v.found else { continue };
                 if v.hex {
@@ -747,6 +770,8 @@ impl App {
         e.cols = cols;
         e.scroll_to_cursor();
         let selection = e.selection();
+        let colours = e.spans(e.top, rows);
+        let skin = self.skin.clone();
         let mut cursor = None;
         let buf = f.buffer_mut();
         fill(buf, Rect::new(0, 0, screen.width, screen.height - 1), style);
@@ -769,7 +794,7 @@ impl App {
         }
 
         // The text, tabs expanded, the selection in reverse colours.
-        for row in 0..rows {
+        for (row, spans) in colours.iter().enumerate().take(rows) {
             let index = e.top + row;
             if index >= e.lines().len() {
                 break;
@@ -790,7 +815,12 @@ impl App {
                     } else {
                         c.to_string()
                     };
-                    put(buf, (x - e.left) as u16, y, &shown, if selected { mark } else { style });
+                    let st = if selected {
+                        mark
+                    } else {
+                        crate::highlight::style(&skin, crate::highlight::kind_at(spans, i))
+                    };
+                    put(buf, (x - e.left) as u16, y, &shown, st);
                 }
                 x += w;
             }

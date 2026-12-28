@@ -6,7 +6,11 @@ use std::path::Path;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::highlight::{self, Lang, Span, State};
 use crate::text_input::TextInput;
+
+/// Larger files are shown without colours.
+const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Files larger than this are shown only up to this size.
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
@@ -32,6 +36,16 @@ pub struct Viewer {
     pub found: Option<(usize, usize, usize)>,
     /// A note for the status line ("Not found", "Search wrapped").
     pub note: Option<String>,
+    /// The language for syntax colours, from the file name.
+    pub lang: Option<&'static Lang>,
+    /// Markdown: the source lines, kept while `lines` holds the formatted view.
+    raw: Option<Vec<String>>,
+    /// Markdown shown formatted (F8 switches to the source and back).
+    pub formatted: bool,
+    /// Colours of the formatted Markdown lines.
+    spans: Vec<Vec<Span>>,
+    /// The state each line starts in, worked out as far as the screen has been.
+    states: Vec<State>,
 }
 
 pub enum ViewerAction {
@@ -45,8 +59,12 @@ impl Viewer {
         let len = file.metadata()?.len();
         let mut bytes = Vec::with_capacity(len.min(MAX_BYTES) as usize);
         file.take(MAX_BYTES).read_to_end(&mut bytes)?;
-        let mut v = Viewer::from_bytes(&path.display().to_string(), bytes);
+        let mut v = Viewer::from_bytes(&path.display().to_string(), bytes).with_lang(highlight::detect(path));
         v.truncated = len > MAX_BYTES;
+        // A search hit names a line of the source, so show Markdown as it is then.
+        if line > 1 && v.is_markdown() {
+            v.set_formatted(false);
+        }
         v.top = line.saturating_sub(1).min(v.lines.len().saturating_sub(1));
         Ok(v)
     }
@@ -73,7 +91,61 @@ impl Viewer {
             last_search: None,
             found: None,
             note: None,
+            lang: None,
+            raw: None,
+            formatted: false,
+            spans: Vec::new(),
+            states: vec![State::Normal],
         }
+    }
+
+    /// Colours by language; Markdown starts formatted (tables framed, code blocks marked).
+    pub fn with_lang(mut self, lang: Option<&'static Lang>) -> Viewer {
+        self.lang = lang.filter(|_| self.bytes.len() <= MAX_HIGHLIGHT_BYTES);
+        if self.lang.is_some_and(|l| l.mode == highlight::Mode::Markdown) && !self.hex {
+            self.raw = Some(self.lines.clone());
+            self.set_formatted(true);
+        }
+        self
+    }
+
+    pub fn is_markdown(&self) -> bool {
+        self.raw.is_some()
+    }
+
+    fn set_formatted(&mut self, on: bool) {
+        let Some(raw) = &self.raw else { return };
+        self.formatted = on;
+        if on {
+            let r = crate::markdown::render(raw);
+            self.lines = r.lines;
+            self.spans = r.spans;
+        } else {
+            self.lines = raw.clone();
+            self.spans.clear();
+        }
+        self.states = vec![State::Normal];
+        self.top = 0;
+        self.left = 0;
+        self.found = None;
+    }
+
+    /// The colours of text line `row` (none in hex mode or for plain text).
+    pub fn line_spans(&mut self, row: usize) -> Vec<Span> {
+        if self.hex || row >= self.lines.len() {
+            return Vec::new();
+        }
+        if self.formatted {
+            return self.spans.get(row).cloned().unwrap_or_default();
+        }
+        let Some(lang) = self.lang else { return Vec::new() };
+        // Carry the state down from the last line worked out.
+        while self.states.len() <= row {
+            let k = self.states.len() - 1;
+            let (_, next) = highlight::line(lang, &self.lines[k], self.states[k]);
+            self.states.push(next);
+        }
+        highlight::line(lang, &self.lines[row], self.states[row]).0
     }
 
     pub fn line_count(&self) -> usize {
@@ -243,6 +315,8 @@ impl Viewer {
                 self.left = 0;
                 self.found = None;
             }
+            // Markdown: formatted view or the source.
+            KeyCode::F(8) if self.is_markdown() && !self.hex => self.set_formatted(!self.formatted),
             KeyCode::Down | KeyCode::Enter => self.top = (self.top + 1).min(max_top),
             KeyCode::Up => self.top = self.top.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char(' ') => self.top = (self.top + self.page).min(max_top),

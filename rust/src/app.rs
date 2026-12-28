@@ -1123,6 +1123,7 @@ impl App {
              Ctrl+O         hide the panels: the console with command output\n\
              Alt+P / Alt+N  previous / next command,  Alt+H  history\n\n\
              Viewer (F3):   F7 or / search,  n / Shift+F7 next,  N previous,  F4 hex\n\
+                            F8 Markdown: formatted (tables, code blocks) or source\n\
              Editor (F4):   F2 / Ctrl+S save,  F10 / Esc leave,  Shift+arrows select,\n\
                             Ctrl+C / X / V copy, cut, paste,  Ctrl+Z / Ctrl+Y undo, redo,\n\
                             F7 search,  Shift+F7 next,  F4 replace,  F8 / Ctrl+K delete line,\n\
