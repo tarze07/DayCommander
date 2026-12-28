@@ -35,15 +35,15 @@ CI (GitHub Actions) buduje też obie paczki ZIP tak samo jak wydanie: artefakty 
 
 1. Opisz zmiany w `release-notes/vX.Y.Z.md` i zmerguj je do `main`. Bez tego pliku GitHub sam wygeneruje listę zmian.
 2. Uruchom wydanie na jeden z dwóch sposobów:
-   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.3.1`) i kliknij **Run workflow**. Tag `v0.3.1` powstanie sam.
+   - **Przyciskiem na GitHubie:** Actions → **release** → **Run workflow**. Wybierz gałąź `main`, wpisz wersję (np. `0.4.0`) i kliknij **Run workflow**. Tag `v0.4.0` powstanie sam.
    - **Gitem:** wypchnij tag na `main`:
 
 ```bash
-git tag v0.3.1 origin/main
+git tag v0.4.0 origin/main
 ```
 
 ```bash
-git push origin v0.3.1
+git push origin v0.4.0
 ```
 
 Workflow `release` buduje na Windowsie obie wersje (C# i Rust) z podaną wersją i uruchamia wszystkie testy.
