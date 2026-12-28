@@ -369,8 +369,7 @@ impl Viewer {
             text.map(|t| t.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()).unwrap_or_default()
         });
         let mut out = String::new();
-        for line in sl..=el.min(self.lines.len().saturating_sub(1)) {
-            let shown = &self.lines[line];
+        for (line, shown) in self.lines.iter().enumerate().take(el + 1).skip(sl) {
             let len = shown.chars().count();
             let from = if line == sl { sc } else { 0 };
             let to = if line == el { ec.min(len) } else { len };
