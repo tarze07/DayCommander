@@ -402,11 +402,32 @@ pub struct App {
     last_click: Option<(Instant, u16, u16)>,
     /// Commands run from the command line and the Ctrl+O console.
     pub history: crate::history::History,
-    /// The built-in editor's clipboard, shared by the files edited in one session.
+    /// The clipboard of the viewer and the built-in editor, while the program runs.
     pub clipboard: String,
+    /// Also use the system clipboard (off in tests, which have no terminal).
+    pub system_clipboard: bool,
+}
+
+/// "Copied 3 lines" for the viewer's status line.
+fn copied_note(text: &str) -> String {
+    let lines = text.lines().count().max(1);
+    let chars = text.chars().count();
+    if lines == 1 {
+        format!("Copied {chars} characters to the clipboard")
+    } else {
+        format!("Copied {lines} lines ({chars} characters) to the clipboard")
+    }
 }
 
 impl App {
+    /// Copies to the program's clipboard and, outside tests, the system's.
+    pub fn set_clipboard(&mut self, text: String) {
+        if self.system_clipboard {
+            crate::clipboard::set(&text);
+        }
+        self.clipboard = text;
+    }
+
     pub fn new(store: SettingsStore, settings: AppSettings, left: &Path, right: &Path) -> App {
         let mut panels = [PanelState::new(left), PanelState::new(right)];
         settings.left.apply(&mut panels[0]);
@@ -430,6 +451,7 @@ impl App {
             last_click: None,
             history: crate::history::History::load(&store.history_file()),
             clipboard: String::new(),
+            system_clipboard: false,
             store,
         };
         if let Some(problem) = app.store.load_error.clone() {
@@ -629,10 +651,21 @@ impl App {
 
     fn handle_mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
         if let Some(Modal::Viewer(v)) = self.modals.last_mut() {
+            // Row 0 is the status line; the text starts on row 1.
+            let row = y as isize - 1;
+            let mut copy = false;
             match kind {
                 MouseEventKind::ScrollDown => v.scroll(3),
                 MouseEventKind::ScrollUp => v.scroll(-3),
+                MouseEventKind::Down(MouseButton::Left) if row >= 0 => v.mouse_down(x as usize, row),
+                MouseEventKind::Drag(MouseButton::Left) => v.mouse_drag(x as usize, row),
+                MouseEventKind::Up(MouseButton::Left) => v.mouse_up(),
+                // Right click copies, as in Windows Terminal.
+                MouseEventKind::Down(MouseButton::Right) => copy = v.selection.is_some(),
                 _ => {}
+            }
+            if copy {
+                self.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
             }
             return;
         }
@@ -1124,6 +1157,7 @@ impl App {
              Alt+P / Alt+N  previous / next command,  Alt+H  history\n\n\
              Viewer (F3):   F7 or / search,  n / Shift+F7 next,  N previous,  F4 hex\n\
                             F8 Markdown: formatted (tables, code blocks) or source\n\
+                            select: mouse drag, Shift+Down / Up, Ctrl+A;  Ctrl+C copy\n\
              Editor (F4):   F2 / Ctrl+S save,  F10 / Esc leave,  Shift+arrows select,\n\
                             Ctrl+C / X / V copy, cut, paste,  Ctrl+Z / Ctrl+Y undo, redo,\n\
                             F7 search,  Shift+F7 next,  F4 replace,  F8 / Ctrl+K delete line,\n\
@@ -1273,6 +1307,7 @@ impl App {
                     ("Auto save setup on exit".into(), self.settings.auto_save_setup),
                     ("Remember directories on exit".into(), self.settings.remember_directories),
                     ("Use the built-in editor (F4)".into(), self.settings.internal_editor),
+                    ("Shell follows the panel on exit (F10)".into(), self.settings.shell_follows_panel),
                 ],
                 selected: 0,
                 action: ChecksAction::Configuration,
@@ -1499,6 +1534,11 @@ impl App {
             Modal::Viewer(viewer) => match viewer.handle_key(key) {
                 ViewerAction::Keep => Step::Keep,
                 ViewerAction::Close => Step::Close,
+                ViewerAction::Copy(text) => {
+                    viewer.note = Some(copied_note(&text));
+                    self.set_clipboard(text);
+                    Step::Keep
+                }
             },
 
             Modal::Editor(editor) => {
@@ -1506,10 +1546,23 @@ impl App {
                     self.message("Editor", EDITOR_HELP);
                     return Step::Keep;
                 }
+                // Paste what another program copied (where the system clipboard can be read).
+                let paste = matches!(key.code, KeyCode::Char('v' | 'V'))
+                    && key.modifiers.contains(KeyModifiers::CONTROL)
+                    || key.code == KeyCode::Insert && key.modifiers.contains(KeyModifiers::SHIFT);
+                if paste
+                    && self.system_clipboard
+                    && let Some(text) = crate::clipboard::get()
+                {
+                    editor.clipboard = text;
+                }
                 let action = editor.handle_key(key);
                 editor.scroll_to_cursor();
-                // One clipboard for all editors, while the program runs.
-                self.clipboard = editor.clipboard.clone();
+                // One clipboard for the viewer and all editors; a copy also goes to the system.
+                if editor.clipboard != self.clipboard {
+                    let text = editor.clipboard.clone();
+                    self.set_clipboard(text);
+                }
                 match action {
                     crate::editor::EditorAction::Keep => Step::Keep,
                     crate::editor::EditorAction::Close => {
@@ -1658,6 +1711,7 @@ impl App {
                 self.settings.auto_save_setup = values[0];
                 self.settings.remember_directories = values[1];
                 self.settings.internal_editor = values[2];
+                self.settings.shell_follows_panel = values[3];
             }
             ChecksAction::Confirmation => {
                 self.settings.confirm_delete = values[0];

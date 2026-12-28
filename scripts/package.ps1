@@ -54,6 +54,43 @@ function Test-Wrappers([string] $dir, [string] $exeName) {
     }
 }
 
+# Started straight from cmd.exe or PowerShell (no dc script), the exe types "cd <dir>" into
+# the console after F10, so the shell goes there. Each shell runs in a console of its own;
+# after the cd the shell runs the exe once more to write down where it is, then exits.
+function Test-ShellFollows([string] $dir, [string] $exeName) {
+    $root = Join-Path (Resolve-Path .) "follow-test"
+    $target = Join-Path $root ("Za" + [char]0x17C + [char]0xF3 + [char]0x142 + [char]0x107 + " it's & 100%")
+    New-Item -ItemType Directory -Force $target | Out-Null
+    $out = Join-Path $root "cwd.txt"
+    $exe = Join-Path $dir $exeName
+    try {
+        $cases = @(
+            @{ Shell = "cmd"; Args = @("/d", "/k", "`"`"$exe`" --exit-in `"$target`"`"");
+               After = " & `"$exe`" --exit-in . --printwd `"$out`" & exit" },
+            @{ Shell = "powershell"; Args = @("-NoProfile", "-NoExit", "-Command", "& '$exe' --exit-in '$($target.Replace("'", "''"))'");
+               After = "; & '$exe' --exit-in . --printwd '$out'; exit" },
+            @{ Shell = "pwsh"; Args = @("-NoProfile", "-NoExit", "-Command", "& '$exe' --exit-in '$($target.Replace("'", "''"))'");
+               After = "; & '$exe' --exit-in . --printwd '$out'; exit" }
+        )
+        foreach ($case in $cases) {
+            Remove-Item $out -ErrorAction Ignore
+            $env:DAYCOMMANDER_TEST_AFTER_CD = $case.After
+            $proc = Start-Process $case.Shell -ArgumentList $case.Args -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -PassThru
+            if (-not $proc.WaitForExit(60000)) {
+                Stop-Process -Id $proc.Id -Force
+                throw "$($case.Shell): the shell did not get the typed cd (still running after 60 s)"
+            }
+            if (-not (Test-Path $out)) { throw "$($case.Shell): the command after the cd did not run" }
+            $got = [IO.File]::ReadAllText($out)
+            if ($got -ne $target) { throw "$($case.Shell): expected the directory '$target', got '$got'" }
+        }
+        Write-Host "OK  cmd, powershell and pwsh follow the panel after F10 (no dc script)"
+    } finally {
+        Remove-Item Env:DAYCOMMANDER_TEST_AFTER_CD -ErrorAction Ignore
+        Remove-Item -Recurse -Force $root -ErrorAction Ignore
+    }
+}
+
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $staging = Join-Path ([IO.Path]::GetTempPath()) ("dc-package-" + [guid]::NewGuid())
 New-Item -ItemType Directory $staging | Out-Null
@@ -82,7 +119,10 @@ foreach ($p in $packages) {
     $exe = Join-Path (Join-Path $check $p.Name) $p.As
     $out = (& $exe --version | Out-String).Trim()
     if ($out -ne $p.Expect) { throw "$($p.Name).zip: expected '$($p.Expect)', got '$out'" }
-    if ($p.Extra) { Test-Wrappers (Join-Path $check $p.Name) $p.As }
+    if ($p.Extra) {
+        Test-Wrappers (Join-Path $check $p.Name) $p.As
+        Test-ShellFollows (Join-Path $check $p.Name) $p.As
+    }
     $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
     Write-Host "OK  $($p.Name).zip  ($size MB)  $out"
 }

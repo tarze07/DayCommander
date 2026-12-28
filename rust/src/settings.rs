@@ -48,6 +48,8 @@ pub struct AppSettings {
     pub confirm_quit: bool,
     /// F4 opens the built-in editor; off: the external program below.
     pub internal_editor: bool,
+    /// F10: the shell DayCommander was started from goes to the active panel's directory.
+    pub shell_follows_panel: bool,
     /// External program for F4; empty means $EDITOR or Notepad.
     pub editor: Option<String>,
     pub skin: String,
@@ -64,6 +66,7 @@ impl Default for AppSettings {
             confirm_overwrite: true,
             confirm_quit: true,
             internal_editor: true,
+            shell_follows_panel: true,
             editor: None,
             skin: "classic".into(),
             left: PanelSettings::default(),

@@ -65,7 +65,7 @@ Gotowe wydania są w zakładce **Releases**.
 | `F5` / `F6` | kopiuj / przenieś lub zmień nazwę (z oknem postępu, `Esc` anuluje) |
 | `F7` / `F8` | utwórz katalog / usuń |
 | `F9` | menu rozwijane (otwiera się po stronie aktywnego panelu) |
-| `F10` | wyjście |
+| `F10` | wyjście (konsola przechodzi do katalogu z aktywnego panelu) |
 | `Alt+F1` / `Alt+F2` | wybór dysku dla lewego / prawego panelu |
 | `Alt+F7` | wyszukiwanie plików |
 | `Ctrl+R` / `Ctrl+U` | odśwież / zamień panele |
@@ -258,6 +258,19 @@ Różnice względem wersji C#:
 wynik, **N** poprzedni. Po dojściu do końca pliku szukanie wraca na początek (i mówi o tym w górnym wierszu).
 W trybie hex (F4) szukane są bajty tekstu.
 
+### Kopiowanie z podglądu (F3)
+
+Tekst zaznacza się **myszą** (przeciągnięcie), **Shift+↓ / Shift+↑** (całe linie od góry ekranu,
+także Shift+PgDn / PgUp) albo **Ctrl+A** (cały plik). **Ctrl+C**, **Ctrl+Insert** albo prawy przycisk myszy
+kopiuje zaznaczenie do schowka systemu, a **Esc** je anuluje (drugie Esc zamyka podgląd).
+Całe linie są kopiowane tak, jak są w pliku (z tabulatorami); w Markdown sformatowanym (F8) kopiuje się
+to, co widać, więc tabelę w ramce można wkleić np. do maila.
+
+Na Windows tekst trafia do schowka Windows. Na Linuksie i macOS jest wysyłany do terminala sekwencją OSC 52,
+którą obsługuje większość terminali (Windows Terminal, iTerm2, kitty, WezTerm, Alacritty, foot, tmux
+z `set -g set-clipboard on`). W wbudowanym edytorze Ctrl+C / Ctrl+X też kopiują do schowka systemu,
+a Ctrl+V na Windows wkleja to, co skopiował inny program.
+
 ### Wbudowany edytor (F4)
 
 F4 otwiera plik w edytorze wbudowanym, a **Shift+F4** pyta o nazwę i tworzy nowy plik.
@@ -303,9 +316,27 @@ F8 przełącza między widokiem sformatowanym a źródłem. Szukanie (F7) dział
 
 ### Wyjście (F10) w katalogu z panelu
 
-Program nie może sam zmienić katalogu konsoli, z której go uruchomiono. Robi to, tak jak w mc, mały skrypt:
+Po F10 konsola, z której uruchomiono DayCommandera, przechodzi do katalogu aktywnego panelu.
+Program nie może sam zmienić katalogu procesu-rodzica, więc tuż przed wyjściem **wpisuje za użytkownika**
+polecenie `cd` do konsoli (tak jak robi to np. Far Manager), dopasowane do powłoki, która go uruchomiła:
+
+| Powłoka | Wpisane polecenie |
+|---|---|
+| cmd.exe | `cd /d "C:\katalog"` |
+| Windows PowerShell, PowerShell 7 | `Set-Location -LiteralPath 'C:\katalog'` |
+| bash, zsh, sh, ksh, dash | ` cd -- '/katalog'` (ze spacją na początku, żeby nie trafiło do historii przy `HISTCONTROL=ignorespace`) |
+| fish | ` cd '/katalog'` |
+
+Polecenie pojawia się przy znaku zachęty i wykonuje się samo. Nic nie jest wpisywane, gdy panel jest w tym samym
+katalogu, w którym program uruchomiono, ani gdy rodzicem nie jest powłoka (np. start z Eksploratora albo z IDE).
+Na Windows działa to w konsoli Windows i w Windows Terminal. Na Linuksie wymaga `TIOCSTI`, który od jądra 6.2
+bywa wyłączony (`sysctl dev.tty.legacy_tiocsti=0`); wtedy DayCommander pisze o tym przy wyjściu i trzeba użyć `dc.sh`.
+Wyłącza się to w *Options → Configuration → Shell follows the panel on exit (F10)*.
+
+Bez wpisywania (np. gdy wolisz, żeby nic nie pojawiało się w historii poleceń) to samo robią skrypty:
 DayCommander z opcją `--printwd PLIK` zapisuje przy wyjściu katalog aktywnego panelu do pliku,
-a skrypt przechodzi do niego. W paczce ZIP są gotowe skrypty, które trzeba trzymać obok `DayCommander-rs.exe`
+a skrypt przechodzi do niego. Gdy program działa przez skrypt, nic nie jest wpisywane.
+W paczce ZIP są gotowe skrypty, które trzeba trzymać obok `DayCommander-rs.exe`
 (albo ustawić zmienną `DAYCOMMANDER_EXE` na pełną ścieżkę exe):
 
 - **cmd.exe**: uruchamiaj `dc` (czyli `dc.cmd`) zamiast exe, np. po dodaniu katalogu z programem do `PATH`.
@@ -314,7 +345,8 @@ a skrypt przechodzi do niego. W paczce ZIP są gotowe skrypty, które trzeba trz
 - **bash / zsh** (Linux, macOS): dopisz do `~/.bashrc` wiersz `. /ścieżka/do/rust/wrappers/dc.sh` i uruchamiaj `dcr`.
 
 Skrypty są w [`rust/wrappers/`](rust/wrappers/). CI sprawdza `dc.cmd` i `dc.ps1` (w Windows PowerShell 5.1 i PowerShell 7)
-na katalogu z polskimi znakami w nazwie.
+na katalogu z polskimi znakami w nazwie, a także wpisywanie `cd` w cmd.exe, Windows PowerShell i PowerShell 7
+uruchomionych bez skryptu.
 
 Struktura: `src/app.rs` (stan i klawisze), `src/ui.rs` (rysowanie), `src/ops.rs` (kopiowanie,
 przenoszenie, usuwanie w wątku), `src/editor.rs` (edytor), `src/viewer.rs` (podgląd), `src/panel.rs`,

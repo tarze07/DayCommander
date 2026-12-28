@@ -3,6 +3,7 @@
 //! lives here so the tests can drive the whole program.
 
 pub mod app;
+pub mod clipboard;
 pub mod compare;
 pub mod console;
 pub mod editor;
@@ -17,6 +18,7 @@ pub mod platform;
 pub mod search;
 pub mod settings;
 pub mod shell;
+pub mod shell_cd;
 pub mod skin;
 pub mod text_input;
 pub mod ui;

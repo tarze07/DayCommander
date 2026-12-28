@@ -899,3 +899,65 @@ fn source_code_is_coloured_in_the_viewer_and_the_editor() {
         assert!(ui.app.modals.is_empty());
     }
 }
+
+fn mouse(ui: &mut Ui, kind: ratatui::crossterm::event::MouseEventKind, x: u16, y: u16) {
+    use ratatui::crossterm::event::{Event, KeyModifiers, MouseEvent};
+    ui.app.handle_event(Event::Mouse(MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE }));
+    ui.draw();
+}
+
+#[test]
+fn text_dragged_in_the_viewer_is_copied_and_pastes_in_the_editor() {
+    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+    let (l, r) = dirs();
+    fs::write(l.path().join("notes.txt"), "first line\nsecond line\nthird\n").unwrap();
+    fs::write(l.path().join("target.txt"), "").unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("notes.txt");
+    ui.f(3);
+    // From "line" on row 1 (the first text row) to "second" on row 2.
+    mouse(&mut ui, MouseEventKind::Down(MouseButton::Left), 6, 1);
+    mouse(&mut ui, MouseEventKind::Drag(MouseButton::Left), 5, 2);
+    mouse(&mut ui, MouseEventKind::Up(MouseButton::Left), 5, 2);
+    assert!(ui.screen().contains("Selected: 2 line(s)"));
+    // The selection is drawn in the cursor colours.
+    let mark = ui.app.skin.get("cursor");
+    assert_eq!(ui.term.backend().buffer()[(6, 1)].style().bg, mark.bg);
+    assert_ne!(ui.term.backend().buffer()[(5, 1)].style().bg, mark.bg);
+    ui.ctrl('c');
+    assert_eq!(ui.app.clipboard, "line\nsecond");
+    assert!(ui.screen().contains("Copied 2 lines (11 characters) to the clipboard"), "{}", ui.screen());
+    // Right click copies too; Ctrl+A selects everything.
+    ui.ctrl('a');
+    mouse(&mut ui, MouseEventKind::Down(MouseButton::Right), 0, 1);
+    assert_eq!(ui.app.clipboard, "first line\nsecond line\nthird\n");
+    ui.esc();
+    ui.esc();
+    assert!(ui.app.modals.is_empty(), "Esc drops the selection, then closes");
+
+    ui.focus("target.txt");
+    ui.f(4);
+    ui.ctrl('v');
+    ui.key_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+    ui.f(10);
+    assert_eq!(fs::read_to_string(l.path().join("target.txt")).unwrap(), "first line\nsecond line\nthird\n");
+}
+
+#[test]
+fn configuration_has_the_shell_follows_the_panel_option() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    assert!(ui.app.settings.shell_follows_panel);
+    ui.f(9);
+    while !ui.screen().contains("Configuration") {
+        ui.key(KeyCode::Right);
+    }
+    ui.key(KeyCode::Char('c'));
+    assert!(ui.screen().contains("Shell follows the panel on exit (F10)"), "{}", ui.screen());
+    for _ in 0..3 {
+        ui.key(KeyCode::Down);
+    }
+    ui.key(KeyCode::Char(' '));
+    ui.enter();
+    assert!(!ui.app.settings.shell_follows_panel);
+}

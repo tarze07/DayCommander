@@ -62,11 +62,16 @@ fn main() {
     };
 
     if let Some(dir) = exit_in {
-        write_wd(printwd.as_deref(), &absolute(&dir));
+        let dir = absolute(&dir);
+        write_wd(printwd.as_deref(), &dir);
+        if printwd.is_none() && settings.shell_follows_panel {
+            follow(&dir, &cwd);
+        }
         return;
     }
 
     let mut app = App::new(store, settings, &left, &right);
+    app.system_clipboard = true;
     let mut terminal = start();
     let result = run(&mut terminal, &mut app);
     stop();
@@ -74,8 +79,23 @@ fn main() {
         eprintln!("daycommander-rs: {e}");
         std::process::exit(1);
     }
-    // F10: the wrapper script changes the shell's directory to where the user was.
-    write_wd(printwd.as_deref(), app.active_panel().path());
+    // F10: the shell goes to where the user was: through the wrapper script, or by typing cd.
+    let dir = app.active_panel().path().to_path_buf();
+    write_wd(printwd.as_deref(), &dir);
+    if printwd.is_none() && app.settings.shell_follows_panel {
+        follow(&dir, &cwd);
+    }
+}
+
+/// Types `cd dir` for the shell DayCommander was started from (when it is somewhere else).
+fn follow(dir: &std::path::Path, cwd: &std::path::Path) {
+    if dir == cwd {
+        return;
+    }
+    if let Err(e) = daycommander::shell_cd::change_parent_dir(dir) {
+        let script = if cfg!(windows) { "dc.cmd or dc.ps1" } else { "dc.sh" };
+        eprintln!("daycommander-rs: {e}\nTo stay in {} after F10, start DayCommander with {script}.", dir.display());
+    }
 }
 
 /// `--printwd`: the directory to go to after the program, for the wrapper script.
