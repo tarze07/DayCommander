@@ -38,6 +38,8 @@ pub struct Snapshot {
     pub total_fraction: f64,
     pub bytes_per_second: f64,
     pub remaining: Option<Duration>,
+    /// Running time without pauses.
+    pub elapsed: Duration,
 }
 
 impl Default for Progress {
@@ -124,6 +126,7 @@ impl Progress {
             },
             bytes_per_second: speed,
             remaining,
+            elapsed: Duration::from_secs_f64(elapsed.max(0.0)),
         }
     }
 }

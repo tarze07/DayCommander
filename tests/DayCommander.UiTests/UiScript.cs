@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text;
 using DayCommander.Core;
 using Terminal.Gui.App;
@@ -56,6 +56,12 @@ internal sealed class UiScript : IDisposable
 
     public IApplication App { get; private set; } = null!;
 
+    /// <summary>Makes the window instead of the usual one over <see cref="LeftPath"/> and <see cref="RightPath"/>.</summary>
+    public Func<SettingsStore, MainWindow>? CreateWindow { get; set; }
+
+    /// <summary>The command history file next to the test settings.</summary>
+    public string HistoryPath => Path.Combine(Root, "history.txt");
+
     /// <summary>How long a single wait may take (CI machines can be slow).</summary>
     public TimeSpan StepTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
@@ -108,7 +114,8 @@ internal sealed class UiScript : IDisposable
         App.Driver!.SetScreenSize(120, 40);
         try
         {
-            Window = new MainWindow(new SettingsStore(SettingsPath), Settings, LeftPath, RightPath);
+            var store = new SettingsStore(SettingsPath);
+            Window = CreateWindow?.Invoke(store) ?? new MainWindow(store, Settings, LeftPath, RightPath);
             App.Iteration += OnIteration;
             _clock.Start();
             App.Run(Window);

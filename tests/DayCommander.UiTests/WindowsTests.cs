@@ -1,4 +1,4 @@
-using Terminal.Gui.Input;
+﻿using Terminal.Gui.Input;
 
 namespace DayCommander.UiTests;
 
@@ -43,16 +43,16 @@ public sealed class WindowsTests
         using UiScript ui = new();
         File.WriteAllText(ui.Left("listed.txt"), "x");
 
-        // "dir /b" and %OS% only work in cmd.exe.
-        ui.WaitForText("listed.txt")
-          .Type("dir /b & echo %OS%")
-          .Press(Key.Enter)
-          .WaitForText("Windows_NT")
-          .WaitUntil("dir output", () => ui.Screen.Split('\n').Any(l => l.TrimEnd() == "listed.txt"))
-          .Press(Key.Esc)
-          .Quit();
+        // "dir /b" and %OS% only work in cmd.exe. The console runs commands the same way, with its own output.
+        System.Diagnostics.ProcessStartInfo psi = ShellRunner.StartInfo("dir /b & echo %OS%", ui.LeftPath);
+        psi.RedirectStandardOutput = true;
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        string[] output = process.StandardOutput.ReadToEnd().Split('\n').Select(l => l.TrimEnd()).ToArray();
+        process.WaitForExit();
 
-        ui.Run();
+        Assert.Equal("cmd.exe", psi.FileName);
+        Assert.Contains("listed.txt", output);
+        Assert.Contains("Windows_NT", output);
     }
 
     [Fact]

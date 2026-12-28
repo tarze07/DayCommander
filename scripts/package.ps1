@@ -12,8 +12,47 @@ $tag = "v$Version"
 
 $packages = @(
     @{ Name = "DayCommander-$tag-win-x64";    Exe = $CsExe; As = "DayCommander.exe";    Expect = "DayCommander $Version" },
-    @{ Name = "DayCommander-rs-$tag-win-x64"; Exe = $RsExe; As = "DayCommander-rs.exe"; Expect = "DayCommander (Rust) $Version" }
+    @{ Name = "DayCommander-rs-$tag-win-x64"; Exe = $RsExe; As = "DayCommander-rs.exe"; Expect = "DayCommander (Rust) $Version";
+       Extra = @("rust/wrappers/dc.cmd", "rust/wrappers/dc.ps1") }
 )
+
+# dc.cmd and dc.ps1 run the exe and then change the shell's directory to the active panel's.
+# Check both, with a directory name that needs UTF-8 (cmd.exe reads the file in code page 65001).
+function Test-Wrappers([string] $dir, [string] $exeName) {
+    $target = Join-Path (Resolve-Path .) ("wrapper-test\Za" + [char]0x17C + [char]0xF3 + [char]0x142 + [char]0x107 + " dir")
+    New-Item -ItemType Directory -Force $target | Out-Null
+    $out = Join-Path (Resolve-Path .) "wrapper-test\cwd.txt"
+    $env:DC_TEST_DIR = $target
+    $env:DC_TEST_OUT = $out
+    try {
+        # cmd.exe: dc.cmd quits "in" the directory, then the exe writes where cmd now is.
+        $bat = Join-Path $dir "test-dc.cmd"
+        Set-Content -Encoding ascii $bat @(
+            '@echo off',
+            'cd /d %SystemRoot%',
+            'call "%~dp0dc.cmd" --exit-in "%DC_TEST_DIR%"',
+            ('"%~dp0' + $exeName + '" --exit-in . --printwd "%DC_TEST_OUT%"')
+        )
+        Remove-Item $out -ErrorAction Ignore
+        cmd /d /c $bat
+        $got = [IO.File]::ReadAllText($out)
+        if ($got -ne $target) { throw "dc.cmd: expected the directory '$target', got '$got'" }
+        Remove-Item $bat
+
+        # Windows PowerShell 5.1 and PowerShell 7.
+        foreach ($shell in @("powershell", "pwsh")) {
+            Remove-Item $out -ErrorAction Ignore
+            $command = "Set-Location `$env:SystemRoot; & '$dir\dc.ps1' --exit-in `$env:DC_TEST_DIR; " +
+                "[IO.File]::WriteAllText(`$env:DC_TEST_OUT, (Get-Location).Path)"
+            & $shell -NoProfile -ExecutionPolicy Bypass -Command $command
+            $got = [IO.File]::ReadAllText($out)
+            if ($got -ne $target) { throw "dc.ps1 in ${shell}: expected the directory '$target', got '$got'" }
+        }
+        Write-Host "OK  dc.cmd and dc.ps1 change the directory"
+    } finally {
+        Remove-Item -Recurse -Force (Join-Path (Resolve-Path .) "wrapper-test") -ErrorAction Ignore
+    }
+}
 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $staging = Join-Path ([IO.Path]::GetTempPath()) ("dc-package-" + [guid]::NewGuid())
@@ -24,6 +63,7 @@ foreach ($p in $packages) {
     New-Item -ItemType Directory $dir | Out-Null
     Copy-Item $p.Exe (Join-Path $dir $p.As)
     Copy-Item README.md $dir
+    foreach ($extra in @($p.Extra | Where-Object { $_ })) { Copy-Item $extra $dir }
 
     # 7-Zip writes a plain ZIP (deflate, "/" in paths) that Explorer and every unzip tool open.
     $zip = Join-Path (Resolve-Path $OutDir) "$($p.Name).zip"
@@ -42,6 +82,7 @@ foreach ($p in $packages) {
     $exe = Join-Path (Join-Path $check $p.Name) $p.As
     $out = (& $exe --version | Out-String).Trim()
     if ($out -ne $p.Expect) { throw "$($p.Name).zip: expected '$($p.Expect)', got '$out'" }
+    if ($p.Extra) { Test-Wrappers (Join-Path $check $p.Name) $p.As }
     $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
     Write-Host "OK  $($p.Name).zip  ($size MB)  $out"
 }

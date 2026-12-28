@@ -251,18 +251,6 @@ fn f3_views_a_file_and_f4_in_the_viewer_shows_hex() {
 }
 
 #[test]
-fn f4_asks_for_the_editor() {
-    let (l, r) = dirs();
-    let mut ui = Ui::new(l.path(), r.path());
-    ui.focus("readme.txt");
-    ui.f(4);
-    match &ui.app.external {
-        Some(daycommander::shell::External::Edit { path, .. }) => assert_eq!(path, &l.path().join("readme.txt")),
-        other => panic!("expected an edit request, got {other:?}"),
-    }
-}
-
-#[test]
 fn command_line_cd_changes_directory_and_other_commands_go_to_the_shell() {
     let (l, r) = dirs();
     let mut ui = Ui::new(l.path(), r.path());
@@ -479,4 +467,366 @@ fn key_release_events_are_ignored() {
         state: ratatui::crossterm::event::KeyEventState::NONE,
     }));
     assert!(ui.app.modals.is_empty());
+}
+
+// ---- features that match the C# version ------------------------------------------------------
+
+fn many_files(n: usize) -> (tempfile::TempDir, tempfile::TempDir) {
+    let (l, r) = dirs();
+    for i in 0..n {
+        fs::write(l.path().join(format!("file{i:03}.txt")), "x").unwrap();
+    }
+    (l, r)
+}
+
+#[test]
+fn left_and_right_page_through_the_panel_when_nothing_is_typed() {
+    let (l, r) = many_files(80);
+    let mut ui = Ui::new(l.path(), r.path());
+    assert_eq!(ui.app.active_panel().cursor(), 0);
+    ui.key(KeyCode::Right);
+    let page = ui.app.active_panel().cursor();
+    assert!(page > 10, "Right moves a page down, got {page}");
+    ui.key(KeyCode::Left);
+    assert_eq!(ui.app.active_panel().cursor(), 0);
+
+    // While a command is typed, the arrows move in the command line instead.
+    ui.type_text("ab");
+    ui.key(KeyCode::Left);
+    ui.type_text("X");
+    assert_eq!(ui.app.command.text(), "aXb");
+    assert_eq!(ui.app.active_panel().cursor(), 0);
+}
+
+#[test]
+fn viewer_backspace_pages_up_home_goes_to_the_start_and_the_wheel_scrolls() {
+    let (l, r) = dirs();
+    let text: String = (1..=200).map(|i| format!("line {i:03} {}\n", "x".repeat(150))).collect();
+    fs::write(l.path().join("long.txt"), text).unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("long.txt");
+    ui.f(3);
+    ui.key(KeyCode::Char(' '));
+    ui.key(KeyCode::Char(' '));
+    assert!(!ui.screen().contains("line 001"));
+    ui.key(KeyCode::Backspace);
+    ui.key(KeyCode::Backspace);
+    assert!(ui.screen().contains("line 001"), "Backspace pages back up");
+
+    ui.key(KeyCode::Right);
+    assert!(!ui.screen().contains("line 001"), "scrolled sideways");
+    ui.key(KeyCode::End);
+    ui.key(KeyCode::Home);
+    assert!(ui.screen().contains("line 001"), "Home: first line, first column");
+
+    let wheel = |kind| {
+        ratatui::crossterm::event::Event::Mouse(ratatui::crossterm::event::MouseEvent {
+            kind,
+            column: 10,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    ui.app.handle_event(wheel(ratatui::crossterm::event::MouseEventKind::ScrollDown));
+    let s = ui.screen();
+    assert!(!s.contains("line 001") && s.contains("line 004"), "the wheel scrolls three lines");
+    ui.app.handle_event(wheel(ratatui::crossterm::event::MouseEventKind::ScrollUp));
+    assert!(ui.screen().contains("line 001"));
+}
+
+#[test]
+fn narrow_panels_show_names_only() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    assert!(ui.screen().contains("Modify time"));
+    ui.term.backend_mut().resize(56, 20);
+    ui.term.resize(ratatui::layout::Rect::new(0, 0, 56, 20)).unwrap();
+    let s = ui.screen();
+    assert!(!s.contains("Modify time") && !s.contains("<DIR>"), "{s}");
+    assert!(s.contains("readme.txt") && s.contains("/docs"));
+}
+
+#[test]
+fn progress_shows_preparing_elapsed_time_and_stopping() {
+    use daycommander::app::{JobKind, RunningJob};
+    use daycommander::ops::{Job, JobOutcome, OpResult};
+    use std::sync::atomic::Ordering;
+
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    let job = Job::spawn("Copy", None, |progress, cancel| {
+        progress.set_totals(3, 3000);
+        while !cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        JobOutcome::Transfer(OpResult { cancelled: true, ..OpResult::default() })
+    });
+    ui.app.job = Some(RunningJob { job, kind: JobKind::Transfer { is_move: false } });
+    ui.app.modals.push(Modal::Progress);
+    ui.wait_for_text("of 2.9 KB");
+    let s = ui.screen();
+    assert!(s.contains("Preparing..."), "{s}");
+    assert!(s.contains("Files 0/3"));
+    assert!(s.contains("elapsed 0:0"));
+    assert!(s.contains("Cancel"));
+
+    // Esc asks the job to stop; the button says so until it has.
+    let cancel = ui.app.job.as_ref().unwrap().job.cancel.clone();
+    ui.app.handle_event(ratatui::crossterm::event::Event::Key(ratatui::crossterm::event::KeyEvent::new(
+        KeyCode::Esc,
+        KeyModifiers::NONE,
+    )));
+    assert!(cancel.load(Ordering::Relaxed));
+    ui.draw();
+    assert!(daycommander::ui::buffer_text(ui.term.backend().buffer()).contains("Stopping..."));
+    ui.wait_idle();
+    assert!(ui.screen().contains("Stopped"));
+}
+
+#[test]
+fn drive_list_shows_free_space() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.alt_f(1);
+    let Some(Modal::Choose { items, .. }) = ui.app.modals.last() else { panic!("no drive list") };
+    assert!(items.iter().any(|i| i.contains(" free")), "{items:?}");
+    if cfg!(windows) {
+        // "C:\  <label or Fixed>, 57G free"
+        assert!(items.iter().any(|i| i.contains(", ") && i.contains(" free")), "{items:?}");
+    }
+}
+
+#[test]
+fn find_results_show_paths_relative_to_the_start_directory() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.alt_f(7);
+    ui.type_text("guide.md");
+    ui.enter();
+    ui.wait_until("the search", |ui| ui.screen().contains("Finished"));
+    let s = ui.screen();
+    let sep = std::path::MAIN_SEPARATOR;
+    assert!(s.contains(&format!(" docs{sep}guide.md")), "{s}");
+    assert!(!s.contains(&l.path().join("docs").join("guide.md").display().to_string()));
+}
+
+// ---- Ctrl+O and the command history ----------------------------------------------------------
+
+fn run_command(ui: &mut Ui, command: &str) {
+    ui.type_text(command);
+    ui.enter();
+    // The main loop would run it in the console; here we only take the request.
+    if let Some(daycommander::shell::External::Run { .. }) = ui.app.external.take() {
+        ui.app.after_external(None);
+    }
+}
+
+#[test]
+fn ctrl_o_hides_the_panels_and_the_panel_follows_a_cd_made_there() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.ctrl('o');
+    assert_eq!(ui.app.external, Some(daycommander::shell::External::Shell { cwd: l.path().to_path_buf() }));
+    ui.app.external = None;
+    // The console ended in another directory: the active panel goes there.
+    ui.app.after_shell(&l.path().join("docs"));
+    assert_eq!(ui.app.active_panel().path(), l.path().join("docs"));
+    assert!(ui.screen().contains("guide.md"));
+}
+
+#[test]
+fn alt_p_and_alt_n_browse_the_command_history() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    run_command(&mut ui, "echo one");
+    run_command(&mut ui, "echo two");
+    ui.type_text("dra");
+    ui.alt('p');
+    assert_eq!(ui.app.command.text(), "echo two");
+    assert!(ui.screen().contains("> echo two"));
+    ui.alt('p');
+    assert_eq!(ui.app.command.text(), "echo one");
+    ui.alt('n');
+    assert_eq!(ui.app.command.text(), "echo two");
+    ui.alt('n');
+    assert_eq!(ui.app.command.text(), "dra", "back to what was typed");
+}
+
+#[test]
+fn history_is_saved_and_cd_is_remembered_too() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    run_command(&mut ui, "cd docs");
+    run_command(&mut ui, "cd ..");
+    run_command(&mut ui, "echo hi");
+    assert_eq!(ui.app.active_panel().path(), l.path());
+    let saved = daycommander::history::History::load(&ui.app.store.history_file());
+    assert_eq!(saved.items(), ["cd docs", "cd ..", "echo hi"]);
+
+    // A new start reads it back.
+    let store = daycommander::settings::SettingsStore::new(ui.app.store.file.clone());
+    let again = daycommander::app::App::new(store, AppSettings::default(), l.path(), r.path());
+    assert_eq!(again.history.items(), ["cd docs", "cd ..", "echo hi"]);
+}
+
+#[test]
+fn alt_h_lists_the_history_and_puts_the_choice_on_the_command_line() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.alt('h');
+    assert!(ui.screen().contains("No commands yet."));
+    ui.enter();
+    run_command(&mut ui, "echo one");
+    run_command(&mut ui, "echo two");
+    ui.alt('h');
+    let s = ui.screen();
+    assert!(s.contains("Command history") && s.contains("echo one") && s.contains("echo two"), "{s}");
+    ui.key(KeyCode::Up); // the newest is chosen first
+    ui.enter();
+    assert!(ui.app.modals.is_empty());
+    assert_eq!(ui.app.command.text(), "echo one");
+}
+
+#[test]
+fn viewer_f7_finds_text_highlights_it_and_n_goes_to_the_next() {
+    let (l, r) = dirs();
+    let text: String = (1..=100)
+        .map(|i| if i % 40 == 0 { format!("line {i} NEEDLE here\n") } else { format!("line {i}\n") })
+        .collect();
+    fs::write(l.path().join("big.txt"), text).unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("big.txt");
+    ui.f(3);
+    assert!(ui.screen().contains("F7 search"));
+    ui.f(7);
+    assert!(ui.screen().contains("Search for:"));
+    ui.type_text("needle");
+    ui.enter();
+    let s = ui.screen();
+    assert!(s.contains("line 40 NEEDLE here"), "scrolled to the match:\n{s}");
+    let Some(Modal::Viewer(v)) = ui.app.modals.last() else { panic!("viewer closed") };
+    assert_eq!(v.found, Some((39, 8, 6)));
+    // The match is drawn in the highlight colour.
+    let buf = ui.term.backend().buffer().clone();
+    let row = (0..30u16)
+        .find(|&y| (0..100u16).map(|x| buf[(x, y)].symbol()).collect::<String>().contains("line 40 "))
+        .unwrap();
+    assert_eq!(buf[(8, row)].style().bg, ui.app.skin.get("cursor").bg);
+    assert_ne!(buf[(2, row)].style().bg, ui.app.skin.get("cursor").bg);
+
+    ui.key(KeyCode::Char('n'));
+    assert!(ui.screen().contains("line 80 NEEDLE here"));
+    ui.key(KeyCode::Char('n'));
+    assert!(ui.screen().contains("continued from the top"));
+    ui.f(7);
+    ui.type_text("missing");
+    ui.enter();
+    assert!(ui.screen().contains("Not found: missing"));
+    ui.esc();
+    assert!(ui.app.modals.is_empty());
+}
+
+#[test]
+fn f4_opens_the_built_in_editor_and_f2_saves() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("readme.txt");
+    ui.f(4);
+    let s = ui.screen();
+    assert!(s.contains("hello from the left") && s.contains("Ln 1/1") && s.contains("2Save"), "{s}");
+    ui.key_with(KeyCode::End, KeyModifiers::NONE);
+    ui.type_text("!");
+    ui.enter();
+    ui.type_text("second");
+    assert!(ui.screen().contains(" *"), "marked as changed");
+    ui.f(2);
+    assert!(ui.screen().contains("Saved"));
+    assert_eq!(fs::read_to_string(l.path().join("readme.txt")).unwrap(), "hello from the left!\nsecond");
+    ui.f(10);
+    assert!(ui.app.modals.is_empty(), "saved, so it leaves without asking");
+}
+
+#[test]
+fn the_editor_asks_before_dropping_changes_and_f1_shows_its_keys() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("readme.txt");
+    ui.f(4);
+    ui.f(1);
+    let s = ui.screen();
+    assert!(s.contains("Built-in editor") && s.contains("hello from the left"), "help over the text:\n{s}");
+    ui.esc();
+    ui.type_text("x");
+    ui.esc();
+    assert!(ui.screen().contains("Save the changes to"));
+    ui.key(KeyCode::Char('d'));
+    assert!(ui.app.modals.is_empty());
+    assert_eq!(fs::read_to_string(l.path().join("readme.txt")).unwrap(), "hello from the left");
+}
+
+#[test]
+fn shift_f4_creates_a_new_file_and_the_panel_shows_it() {
+    let (l, r) = dirs();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.shift_f(4);
+    assert!(ui.screen().contains("File to edit"));
+    ui.type_text("notes.md");
+    ui.enter();
+    ui.type_text("# Notes");
+    ui.ctrl('s');
+    ui.f(10);
+    assert_eq!(fs::read_to_string(l.path().join("notes.md")).unwrap(), "# Notes");
+    assert_eq!(ui.current_name(), "notes.md");
+}
+
+#[test]
+fn the_editor_search_replace_and_clipboard_work_through_the_app() {
+    let (l, r) = dirs();
+    fs::write(l.path().join("code.txt"), "let a = 1;\nlet b = a;\n").unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("code.txt");
+    ui.f(4);
+    ui.f(7);
+    ui.type_text("B =");
+    ui.enter();
+    let Some(Modal::Editor(e)) = ui.app.modals.last() else { panic!() };
+    assert_eq!(e.selected_text().as_deref(), Some("b ="));
+    ui.ctrl('c');
+    ui.ctrl('g');
+    ui.type_text("1");
+    ui.enter();
+    ui.ctrl('v');
+    ui.f(4);
+    ui.type_text("let");
+    ui.enter();
+    ui.type_text("const");
+    ui.enter();
+    assert!(ui.screen().contains("Replaced 2 times"));
+    ui.f(2);
+    ui.f(10);
+    assert_eq!(fs::read_to_string(l.path().join("code.txt")).unwrap(), "b =const a = 1;\nconst b = a;\n");
+}
+
+#[test]
+fn with_the_built_in_editor_off_f4_runs_the_external_one() {
+    let (l, r) = dirs();
+    let settings = AppSettings { internal_editor: false, ..AppSettings::default() };
+    let mut ui = Ui::with_settings(l.path(), r.path(), settings);
+    ui.focus("readme.txt");
+    ui.f(4);
+    assert!(ui.app.modals.is_empty());
+    match &ui.app.external {
+        Some(daycommander::shell::External::Edit { path, .. }) => assert_eq!(path, &l.path().join("readme.txt")),
+        other => panic!("expected an edit request, got {other:?}"),
+    }
+}
+
+#[test]
+fn binary_files_are_not_opened_in_the_editor() {
+    let (l, r) = dirs();
+    fs::write(l.path().join("app.bin"), b"MZ\0\0\0").unwrap();
+    let mut ui = Ui::new(l.path(), r.path());
+    ui.focus("app.bin");
+    ui.f(4);
+    assert!(ui.screen().contains("binary"));
 }

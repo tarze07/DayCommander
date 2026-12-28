@@ -3,20 +3,38 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+};
 use ratatui::crossterm::execute;
 
 use daycommander::app::{App, VERSION};
+use daycommander::console::{Console, ConsoleAction};
+use daycommander::format::{take_cols, width};
 use daycommander::panel::absolute;
 use daycommander::settings::SettingsStore;
 use daycommander::shell::{self, External};
 
-const USAGE: &str = "Usage: daycommander-rs [LEFT_DIR] [RIGHT_DIR]\n       daycommander-rs --version";
+const USAGE: &str = "Usage: daycommander-rs [--printwd FILE] [LEFT_DIR] [RIGHT_DIR]\n       daycommander-rs --version\n\n\
+--printwd FILE  on exit, write the active panel's directory to FILE (UTF-8, no newline),\n\
+                so a wrapper script can cd there: dc.cmd (cmd.exe) or dc.ps1 (PowerShell).";
 
 fn main() {
     let mut paths: Vec<PathBuf> = Vec::new();
-    for arg in std::env::args_os().skip(1) {
+    let mut printwd: Option<PathBuf> = None;
+    // Undocumented, for testing the wrapper scripts: quit at once in this directory.
+    let mut exit_in: Option<PathBuf> = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--printwd" | "-P") => match args.next() {
+                Some(file) => printwd = Some(PathBuf::from(file)),
+                None => {
+                    eprintln!("daycommander-rs: --printwd needs a file name\n\n{USAGE}");
+                    std::process::exit(2);
+                }
+            },
+            Some("--exit-in") => exit_in = args.next().map(PathBuf::from),
             Some("--version" | "-v" | "-V") => {
                 println!("DayCommander (Rust) {VERSION}");
                 return;
@@ -43,6 +61,11 @@ fn main() {
         None => remembered(&settings.right.path).unwrap_or_else(|| left.clone()),
     };
 
+    if let Some(dir) = exit_in {
+        write_wd(printwd.as_deref(), &absolute(&dir));
+        return;
+    }
+
     let mut app = App::new(store, settings, &left, &right);
     let mut terminal = start();
     let result = run(&mut terminal, &mut app);
@@ -51,16 +74,28 @@ fn main() {
         eprintln!("daycommander-rs: {e}");
         std::process::exit(1);
     }
+    // F10: the wrapper script changes the shell's directory to where the user was.
+    write_wd(printwd.as_deref(), app.active_panel().path());
+}
+
+/// `--printwd`: the directory to go to after the program, for the wrapper script.
+fn write_wd(file: Option<&std::path::Path>, dir: &std::path::Path) {
+    if let Some(file) = file
+        && let Err(e) = std::fs::write(file, dir.display().to_string())
+    {
+        eprintln!("daycommander-rs: cannot write {}: {e}", file.display());
+    }
 }
 
 fn start() -> DefaultTerminal {
     let terminal = ratatui::init();
-    let _ = execute!(io::stdout(), EnableMouseCapture);
+    // Pastes arrive whole (Event::Paste), so the editor does not indent every pasted line again.
+    let _ = execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste);
     terminal
 }
 
 fn stop() {
-    let _ = execute!(io::stdout(), DisableMouseCapture);
+    let _ = execute!(io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
 }
 
@@ -86,19 +121,18 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
 }
 
 /// Runs a program in the real console, with the panels out of the way, like mc does.
-fn run_external(terminal: &mut DefaultTerminal, app: &App, external: External) -> Option<String> {
+fn run_external(terminal: &mut DefaultTerminal, app: &mut App, external: External) -> Option<String> {
     if let External::Open { path, cwd } = &external {
         return shell::open(path, cwd).err().map(|e| format!("Cannot open {}:\n{e}", path.display()));
     }
     stop();
     let problem = match &external {
         External::Run { command, cwd } => {
+            // Like mc: the command runs in the console and the panels come straight back;
+            // Ctrl+O shows its output.
             println!("{}> {command}", cwd.display());
             let result = shell::run_in_console(command, cwd);
-            print!("\nPress Enter to return to DayCommander...");
             let _ = io::stdout().flush();
-            let mut line = String::new();
-            let _ = io::stdin().read_line(&mut line);
             result.err().map(|e| format!("Cannot run the command:\n{e}"))
         }
         External::Edit { path, cwd } => match shell::edit(path, cwd, app.settings.editor.as_deref()) {
@@ -109,9 +143,80 @@ fn run_external(terminal: &mut DefaultTerminal, app: &App, external: External) -
                 shell::editor_command(app.settings.editor.as_deref())
             )),
         },
+        External::Shell { cwd } => {
+            let cwd = console(app, cwd).unwrap_or_else(|_| cwd.clone());
+            *terminal = start();
+            let _ = terminal.clear();
+            app.after_shell(&cwd);
+            return None;
+        }
         External::Open { .. } => None,
     };
     *terminal = start();
     let _ = terminal.clear();
     problem
+}
+
+/// Ctrl+O: the console with the output of earlier commands and a prompt, until Ctrl+O or
+/// `exit`. Returns the directory the user ended in (the panel follows it).
+fn console(app: &mut App, start_dir: &std::path::Path) -> io::Result<std::path::PathBuf> {
+    use ratatui::crossterm::cursor::{MoveToColumn, position};
+    use ratatui::crossterm::event::{Event, KeyEventKind};
+    use ratatui::crossterm::terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode, size};
+
+    static HINT_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let mut out = io::stdout();
+    if !HINT_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        print!("\r\n[DayCommander] Panels hidden. Ctrl+O (or exit) brings them back; Up/Down: history.\r\n");
+    }
+    let mut con = Console::new(start_dir);
+    enable_raw_mode()?;
+    let result = (|| -> io::Result<()> {
+        loop {
+            // The prompt line: "dir> command", scrolled sideways when it does not fit.
+            let cols = size().map(|(c, _)| c as usize).unwrap_or(80).max(20);
+            let mut prompt = con.prompt();
+            if width(&prompt) > cols / 2 {
+                let tail: String = prompt.chars().rev().collect();
+                prompt = format!("...{}", take_cols(&tail, cols / 2 - 3).chars().rev().collect::<String>());
+            }
+            let (shown, col) = con.input.view(cols - width(&prompt) - 1);
+            execute!(out, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
+            print!("{prompt}{shown}");
+            execute!(out, MoveToColumn((width(&prompt) + col) as u16))?;
+            out.flush()?;
+
+            let Event::Key(key) = event::read()? else { continue };
+            if key.kind == KeyEventKind::Release {
+                continue;
+            }
+            match con.handle_key(key, &mut app.history) {
+                ConsoleAction::Keep => {}
+                ConsoleAction::NewLine => print!("\r\n"),
+                ConsoleAction::ChangeDir(Ok(_)) => print!("\r\n"),
+                ConsoleAction::ChangeDir(Err(e)) => print!("\r\n{e}\r\n"),
+                ConsoleAction::Run(command) => {
+                    print!("\r\n");
+                    out.flush()?;
+                    disable_raw_mode()?;
+                    if let Err(e) = shell::run_in_console(&command, &con.cwd) {
+                        println!("Cannot run the command: {e}");
+                    }
+                    out.flush()?;
+                    enable_raw_mode()?;
+                    // Start the next prompt on a line of its own.
+                    if position().map(|(x, _)| x > 0).unwrap_or(false) {
+                        print!("\r\n");
+                    }
+                }
+                ConsoleAction::Back => {
+                    // Leave no stale prompt behind; the next Ctrl+O draws it again here.
+                    execute!(out, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
+                    return Ok(());
+                }
+            }
+        }
+    })();
+    disable_raw_mode()?;
+    result.map(|()| con.cwd)
 }

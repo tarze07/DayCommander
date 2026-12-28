@@ -130,6 +130,61 @@ pub fn drives() -> Vec<PathBuf> {
     }
 }
 
+/// The volume label (or kind of drive) and free space, for the drive list:
+/// "System, 57G free" on Windows, "57G free" elsewhere.
+pub fn drive_description(root: &Path) -> String {
+    let free = free_space(root).map(|f| format!("{} free", crate::format::format_size(f)));
+    match (volume_label(root), free) {
+        (Some(label), Some(free)) => format!("{label}, {free}"),
+        (Some(label), None) => label,
+        (None, Some(free)) => free,
+        (None, None) => String::new(),
+    }
+}
+
+#[cfg(windows)]
+fn volume_label(root: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeInformationW};
+
+    let wide: Vec<u16> = root.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut name = [0u16; 261];
+    // SAFETY: `wide` is NUL-terminated, `name` is a valid buffer of the given length, and the
+    // optional out pointers may be null.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            wide.as_ptr(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let len = name.iter().position(|&c| c == 0).unwrap_or(0);
+    if ok != 0 && len > 0 {
+        return Some(String::from_utf16_lossy(&name[..len]));
+    }
+    // No label: say what kind of drive it is, like .NET's DriveType.
+    // SAFETY: `wide` is a NUL-terminated root path.
+    let kind = match unsafe { GetDriveTypeW(wide.as_ptr()) } {
+        2 => "Removable",
+        3 => "Fixed",
+        4 => "Network",
+        5 => "CDRom",
+        6 => "Ram",
+        _ => return None,
+    };
+    Some(kind.to_string())
+}
+
+#[cfg(not(windows))]
+fn volume_label(_root: &Path) -> Option<String> {
+    None
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)

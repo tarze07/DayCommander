@@ -81,6 +81,9 @@ public sealed class SettingsStore
     /// <summary>Directory for the user's own skins (*.json), next to the settings file.</summary>
     public string SkinsDirectory => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(FilePath) ?? ".", "skins");
 
+    /// <summary>The command history file, next to the settings.</summary>
+    public string HistoryFile => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(FilePath) ?? ".", "history.txt");
+
     /// <summary>%APPDATA%\DayCommander\settings.json on Windows, ~/.config/DayCommander/settings.json elsewhere.</summary>
     public static SettingsStore Default()
     {

@@ -10,6 +10,8 @@ pub enum External {
     Run { command: String, cwd: std::path::PathBuf },
     /// F4 on a file.
     Edit { path: std::path::PathBuf, cwd: std::path::PathBuf },
+    /// Ctrl+O: hide the panels and give the console back until Ctrl+O again.
+    Shell { cwd: std::path::PathBuf },
     /// Enter on a file: open with its associated program, without waiting.
     Open { path: std::path::PathBuf, cwd: std::path::PathBuf },
 }
