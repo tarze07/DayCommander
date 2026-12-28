@@ -46,11 +46,20 @@ pub struct Viewer {
     spans: Vec<Vec<Span>>,
     /// The state each line starts in, worked out as far as the screen has been.
     states: Vec<State>,
+    /// Selected text (text mode): from (line, char) up to, not including, (line, char).
+    pub selection: Option<(Pos, Pos)>,
+    /// Where the mouse button went down, for dragging.
+    press: Option<Pos>,
 }
+
+/// (line, char) in the lines shown.
+pub type Pos = (usize, usize);
 
 pub enum ViewerAction {
     Keep,
     Close,
+    /// Ctrl+C: put this text on the clipboard.
+    Copy(String),
 }
 
 impl Viewer {
@@ -96,6 +105,8 @@ impl Viewer {
             formatted: false,
             spans: Vec::new(),
             states: vec![State::Normal],
+            selection: None,
+            press: None,
         }
     }
 
@@ -128,6 +139,7 @@ impl Viewer {
         self.top = 0;
         self.left = 0;
         self.found = None;
+        self.selection = None;
     }
 
     /// The colours of text line `row` (none in hex mode or for plain text).
@@ -282,6 +294,100 @@ impl Viewer {
         }
     }
 
+    /// The character under screen column `x` of text row `row` (0 = the first text line);
+    /// past the end of a line, the end of that line.
+    pub fn pos_at(&self, x: usize, row: isize) -> Pos {
+        let last = self.lines.len().saturating_sub(1);
+        let line = (self.top as isize + row).clamp(0, last as isize) as usize;
+        let Some(text) = self.lines.get(line) else { return (0, 0) };
+        let mut col = 0;
+        for (i, c) in text.chars().enumerate().skip(self.left) {
+            col += crate::editor::char_cols(c, col);
+            if col > x {
+                return (line, i);
+            }
+        }
+        (line, text.chars().count())
+    }
+
+    fn line_len(&self, line: usize) -> usize {
+        self.lines.get(line).map_or(0, |l| l.chars().count())
+    }
+
+    /// Mouse button down on the text: starts a new selection there.
+    pub fn mouse_down(&mut self, x: usize, row: isize) {
+        if self.hex {
+            return;
+        }
+        self.selection = None;
+        self.press = Some(self.pos_at(x, row));
+    }
+
+    /// Dragging: selects from where the button went down to the character under the mouse,
+    /// both included; above or below the text it scrolls.
+    pub fn mouse_drag(&mut self, x: usize, row: isize) {
+        let Some(press) = self.press else { return };
+        if row < 0 {
+            self.scroll(-1);
+        } else if row as usize >= self.page {
+            self.scroll(1);
+        }
+        let at = self.pos_at(x, row.clamp(0, self.page.saturating_sub(1) as isize));
+        let after = |(l, c): Pos| (l, (c + 1).min(self.line_len(l)));
+        self.selection =
+            Some(if at >= press { (press, after(at)) } else { (at, after(press)) }).filter(|(a, b)| a != b);
+    }
+
+    pub fn mouse_up(&mut self) {
+        self.press = None;
+    }
+
+    /// Shift+Down / Shift+Up: whole lines, starting at the top line of the screen.
+    fn select_lines(&mut self, delta: isize) {
+        if self.hex {
+            return;
+        }
+        let n = self.lines.len();
+        let (start, end) = match self.selection {
+            Some(((s, _), (e, c))) => (s, if c > 0 { e + 1 } else { e }),
+            None => (self.top, self.top),
+        };
+        let end = end.saturating_add_signed(delta).clamp(start, n);
+        self.selection = (end > start).then_some(((start, 0), (end, 0)));
+        // Keep the end of the selection on screen.
+        let page = self.page.max(1);
+        if end >= self.top + page {
+            self.top = (end + 1).saturating_sub(page).min(n.saturating_sub(page));
+        }
+    }
+
+    /// The selected text. Whole lines come as they are in the file (tabs included).
+    pub fn selected_text(&self) -> Option<String> {
+        let ((sl, sc), (el, ec)) = self.selection?;
+        let source: Option<Vec<&str>> = (!self.formatted).then(|| {
+            let text = std::str::from_utf8(&self.bytes).ok();
+            text.map(|t| t.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect()).unwrap_or_default()
+        });
+        let mut out = String::new();
+        for line in sl..=el.min(self.lines.len().saturating_sub(1)) {
+            let shown = &self.lines[line];
+            let len = shown.chars().count();
+            let from = if line == sl { sc } else { 0 };
+            let to = if line == el { ec.min(len) } else { len };
+            if line > sl {
+                out.push('\n');
+            }
+            if line == el && ec == 0 && line > sl {
+                break;
+            }
+            match source.as_ref().and_then(|s| s.get(line)) {
+                Some(original) if from == 0 && to == len => out.push_str(original),
+                _ => out.extend(shown.chars().skip(from).take(to.saturating_sub(from))),
+            }
+        }
+        Some(out)
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> ViewerAction {
         if let Some(mut input) = self.prompt.take() {
             match key.code {
@@ -299,9 +405,30 @@ impl Viewer {
             return ViewerAction::Keep;
         }
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         self.note = None;
         let max_top = self.line_count().saturating_sub(self.page.max(1));
         match key.code {
+            // Copying: Ctrl+C or Ctrl+Insert, after selecting with the mouse, Shift+arrows or Ctrl+A.
+            KeyCode::Char('c' | 'C') | KeyCode::Insert if ctrl => {
+                if self.hex {
+                    self.note = Some("Switch to text (F4) to copy".into());
+                } else if let Some(text) = self.selected_text() {
+                    return ViewerAction::Copy(text);
+                } else {
+                    self.note = Some("Select text first: drag the mouse, Shift+Down or Ctrl+A".into());
+                }
+            }
+            KeyCode::Char('a' | 'A') if ctrl && !self.hex => {
+                let last = self.lines.len().saturating_sub(1);
+                self.selection = Some(((0, 0), (last, self.line_len(last)))).filter(|(a, b)| a != b);
+            }
+            KeyCode::Down if shift => self.select_lines(1),
+            KeyCode::Up if shift => self.select_lines(-1),
+            KeyCode::PageDown if shift => self.select_lines(self.page as isize),
+            KeyCode::PageUp if shift => self.select_lines(-(self.page as isize)),
+            // Esc first drops the selection, then closes.
+            KeyCode::Esc if self.selection.is_some() => self.selection = None,
             KeyCode::F(7) if shift => self.search_again(true),
             KeyCode::F(17) | KeyCode::Char('n') => self.search_again(true),
             KeyCode::Char('N') => self.search_again(false),
@@ -314,6 +441,7 @@ impl Viewer {
                 self.top = 0;
                 self.left = 0;
                 self.found = None;
+                self.selection = None;
             }
             // Markdown: formatted view or the source.
             KeyCode::F(8) if self.is_markdown() && !self.hex => self.set_formatted(!self.formatted),
@@ -402,6 +530,47 @@ mod tests {
         v.handle_key(key(KeyCode::Char('N')));
         assert_eq!(v.found, Some((2, 0, 3)));
         assert!(matches!(v.handle_key(key(KeyCode::Esc)), ViewerAction::Close));
+    }
+
+    #[test]
+    fn text_is_selected_with_the_mouse_and_copied() {
+        let key = |c, m| KeyEvent::new(c, m);
+        let mut v = viewer("alpha beta\n\tgamma\ndelta");
+        v.mouse_down(6, 0);
+        v.mouse_drag(1, 1);
+        assert_eq!(v.selection, Some(((0, 6), (1, 2))));
+        assert_eq!(v.selected_text().as_deref(), Some("beta\n  "), "part of a line: as shown");
+        v.mouse_up();
+        // Dragging backwards includes the character where it started.
+        v.mouse_down(3, 0);
+        v.mouse_drag(0, 0);
+        assert_eq!(v.selected_text().as_deref(), Some("alph"));
+        let ViewerAction::Copy(text) = v.handle_key(key(KeyCode::Char('c'), KeyModifiers::CONTROL)) else { panic!() };
+        assert_eq!(text, "alph");
+        // A click without dragging selects nothing.
+        v.mouse_down(3, 0);
+        v.mouse_up();
+        assert!(v.selection.is_none());
+        assert!(matches!(v.handle_key(key(KeyCode::Char('c'), KeyModifiers::CONTROL)), ViewerAction::Keep));
+        assert!(v.note.as_deref().unwrap().starts_with("Select text first"));
+    }
+
+    #[test]
+    fn shift_arrows_select_whole_lines_with_their_tabs_and_esc_clears() {
+        let key = |c, m| KeyEvent::new(c, m);
+        let mut v = viewer("one\n\ttwo\nthree\nfour");
+        v.top = 1;
+        v.handle_key(key(KeyCode::Down, KeyModifiers::SHIFT));
+        v.handle_key(key(KeyCode::Down, KeyModifiers::SHIFT));
+        assert_eq!(v.selected_text().as_deref(), Some("\ttwo\nthree\n"), "the tab as in the file");
+        v.handle_key(key(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(v.selected_text().as_deref(), Some("\ttwo\n"));
+        assert!(matches!(v.handle_key(key(KeyCode::Esc, KeyModifiers::NONE)), ViewerAction::Keep));
+        assert!(v.selection.is_none());
+        v.handle_key(key(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        assert_eq!(v.selected_text().as_deref(), Some("one\n\ttwo\nthree\nfour"));
+        assert!(matches!(v.handle_key(key(KeyCode::Esc, KeyModifiers::NONE)), ViewerAction::Keep));
+        assert!(matches!(v.handle_key(key(KeyCode::Esc, KeyModifiers::NONE)), ViewerAction::Close));
     }
 
     #[test]

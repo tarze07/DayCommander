@@ -700,7 +700,16 @@ impl App {
                 put(buf, 0, 0, &fit(&format!("{label}{shown}"), cols), status);
                 cursor = Some(Position::new((width(label) + col) as u16, 0));
             } else if let Some(note) = &v.note {
-                put(buf, 0, 0, &fit(&format!(" {note}   (n next, N previous, F7 new search)"), cols), status);
+                let hint = if v.last_search.is_some() && (note.starts_with("Not found") || note.starts_with("Search")) {
+                    "   (n next, N previous, F7 new search)"
+                } else {
+                    ""
+                };
+                put(buf, 0, 0, &fit(&format!(" {note}{hint}"), cols), status);
+            } else if let Some(((sl, _), (el, ec))) = v.selection {
+                let lines = el - sl + usize::from(ec > 0);
+                let text = format!(" Selected: {lines} line(s)   Ctrl+C copy   Esc cancel");
+                put(buf, 0, 0, &fit(&text, cols), status);
             } else {
                 put(buf, 0, 0, &fit(&header, cols), status);
             }
@@ -719,7 +728,12 @@ impl App {
                         if x + w > cols {
                             break;
                         }
-                        let st = crate::highlight::style(&skin, crate::highlight::kind_at(&spans, i));
+                        let selected = v.selection.is_some_and(|(a, b)| (index, i) >= a && (index, i) < b);
+                        let st = if selected {
+                            mark
+                        } else {
+                            crate::highlight::style(&skin, crate::highlight::kind_at(&spans, i))
+                        };
                         put(buf, x as u16, y, &c.to_string(), st);
                         x += w;
                     }
