@@ -174,8 +174,8 @@ internal static class ConsoleMode
             shown = shown[..room];
         }
 
-        Console.Write("\r" + (prompt + shown).PadRight(width));
-        Console.Write("\r" + prompt + editor.Text[start..editor.Cursor]);
+        // One write, so the cursor is not seen jumping to the end of the line and back.
+        Console.Write("\r" + (prompt + shown).PadRight(width) + "\r" + prompt + editor.Text[start..editor.Cursor]);
     }
 
     private static void Clear() => Console.Write("\r" + new string(' ', Width - 1) + "\r");

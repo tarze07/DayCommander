@@ -9,7 +9,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 
 use daycommander::app::{App, VERSION};
-use daycommander::console::{Console, ConsoleAction};
+use daycommander::console::{Console, ConsoleAction, draw_line};
 use daycommander::format::{take_cols, width};
 use daycommander::panel::absolute;
 use daycommander::settings::SettingsStore;
@@ -192,6 +192,8 @@ fn console(app: &mut App, start_dir: &std::path::Path) -> io::Result<std::path::
     let mut con = Console::new(start_dir);
     enable_raw_mode()?;
     let result = (|| -> io::Result<()> {
+        // What the prompt line shows now; None when it has to be drawn again.
+        let mut drawn: Option<(String, String, usize)> = None;
         loop {
             // The prompt line: "dir> command", scrolled sideways when it does not fit.
             let cols = size().map(|(c, _)| c as usize).unwrap_or(80).max(20);
@@ -201,16 +203,26 @@ fn console(app: &mut App, start_dir: &std::path::Path) -> io::Result<std::path::
                 prompt = format!("...{}", take_cols(&tail, cols / 2 - 3).chars().rev().collect::<String>());
             }
             let (shown, col) = con.input.view(cols - width(&prompt) - 1);
-            execute!(out, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
-            print!("{prompt}{shown}");
-            execute!(out, MoveToColumn((width(&prompt) + col) as u16))?;
-            out.flush()?;
-
-            let Event::Key(key) = event::read()? else { continue };
-            if key.kind == KeyEventKind::Release {
-                continue;
+            // Key releases (Windows) and mouse events change nothing, so they draw nothing.
+            let line = (prompt, shown, col);
+            if drawn.as_ref() != Some(&line) {
+                draw_line(&mut out, &line.0, &line.1, line.2)?;
+                drawn = Some(line);
             }
-            match con.handle_key(key, &mut app.history) {
+
+            let key = match event::read()? {
+                Event::Key(key) if key.kind != KeyEventKind::Release => key,
+                Event::Resize(..) => {
+                    drawn = None;
+                    continue;
+                }
+                _ => continue,
+            };
+            let action = con.handle_key(key, &mut app.history);
+            if !matches!(action, ConsoleAction::Keep) {
+                drawn = None;
+            }
+            match action {
                 ConsoleAction::Keep => {}
                 ConsoleAction::NewLine => print!("\r\n"),
                 ConsoleAction::ChangeDir(Ok(_)) => print!("\r\n"),

@@ -129,6 +129,21 @@ pub fn cd_target(command: &str, cwd: &Path) -> Option<Result<PathBuf, String>> {
     Some(Ok(crate::panel::absolute(&target)))
 }
 
+/// Draws the prompt line with the cursor at column `col` of `shown`. The new text goes over the
+/// old one and only the rest of the line is cleared, all in one flush: clearing the line first
+/// made it flicker with every key.
+pub fn draw_line(out: &mut impl std::io::Write, prompt: &str, shown: &str, col: usize) -> std::io::Result<()> {
+    use ratatui::crossterm::cursor::{Hide, MoveToColumn, Show};
+    use ratatui::crossterm::queue;
+    use ratatui::crossterm::terminal::{Clear, ClearType};
+
+    queue!(out, Hide, MoveToColumn(0))?;
+    write!(out, "{prompt}{shown}")?;
+    let cursor = (crate::format::width(prompt) + col) as u16;
+    queue!(out, Clear(ClearType::UntilNewLine), MoveToColumn(cursor), Show)?;
+    out.flush()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +217,14 @@ mod tests {
         } else {
             assert_eq!(cd_target("d:", &cwd), None);
         }
+    }
+
+    // On Windows crossterm may use console calls instead of escape sequences here.
+    #[cfg(unix)]
+    #[test]
+    fn the_prompt_line_is_drawn_over_the_old_one_without_clearing_it_first() {
+        let mut out = Vec::new();
+        draw_line(&mut out, "/tmp> ", "ls", 1).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "\x1b[?25l\x1b[1G/tmp> ls\x1b[K\x1b[8G\x1b[?25h");
     }
 }
